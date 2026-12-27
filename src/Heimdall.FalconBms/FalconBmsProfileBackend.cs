@@ -1,0 +1,352 @@
+using System.Globalization;
+using System.Text.Json;
+using Heimdall.Application;
+using Heimdall.Application.Games;
+using Heimdall.Application.Interfaces;
+using Heimdall.Domain.MultiSim;
+
+namespace Heimdall.FalconBms
+{
+    /// <summary>Native Falcon BMS 4.38+ profile backend preserving <c>.key</c> and <c>DeviceSorting.txt</c> files losslessly.</summary>
+    public sealed class FalconBmsProfileBackend : SimProfileBackendBase, IGenericBindingEditor, IGenericFolderImporter
+    {
+        private const string EvidenceKey = "falcon-bms.v1";
+        private static readonly string[] Slots = ["Primary", "Shifted"];
+        private static readonly Dictionary<string, int> PovDirections = new(StringComparer.Ordinal)
+        {
+            ["U"] = 0, ["UR"] = 1, ["R"] = 2, ["DR"] = 3, ["D"] = 4, ["DL"] = 5, ["L"] = 6, ["UL"] = 7
+        };
+
+        #region BEGIN Public
+        /// <inheritdoc/>
+        public override string SimId => SimulatorCatalog.FalconBms.BackendId;
+
+        /// <inheritdoc/>
+        public override SimBackendCapabilities Capabilities { get; } =
+            new(1, [BindingMode.Press, BindingMode.Hold], false, false, false);
+
+        /// <inheritdoc/>
+        public IReadOnlyList<string> AvailableSlots => Slots;
+
+        /// <inheritdoc/>
+        public string FolderImportDialogTitle => "Choose Falcon BMS User\\Config folder";
+
+        /// <inheritdoc/>
+        public string? DefaultImportFolder => null;
+
+        /// <inheritdoc/>
+        public IReadOnlyList<string> DiscoverProfileFiles(string folderPath)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(folderPath);
+            if (!Directory.Exists(folderPath))
+                return [];
+
+            return Directory.EnumerateFiles(folderPath, "*.key", SearchOption.TopDirectoryOnly)
+                .OrderBy(path => Path.GetFileName(path).Contains("Auto", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                .ThenBy(path => Path.GetFileName(path), StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+
+        /// <inheritdoc/>
+        public override ProfileDocument Import(string contextId, IReadOnlyDictionary<string, string> sources, CancellationToken cancellationToken = default)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(contextId);
+            ArgumentNullException.ThrowIfNull(sources);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var keyEntry = sources.FirstOrDefault(pair =>
+                pair.Key.EndsWith(".key", StringComparison.OrdinalIgnoreCase));
+            if (string.IsNullOrWhiteSpace(keyEntry.Key))
+                throw new InvalidDataException("Falcon BMS import requires a .key profile file (for example, BMS - Auto.key).");
+
+            var sortingEntry = sources.FirstOrDefault(pair =>
+                string.Equals(Path.GetFileName(pair.Key), "DeviceSorting.txt", StringComparison.OrdinalIgnoreCase));
+            var userCfgEntry = sources.FirstOrDefault(pair =>
+                string.Equals(Path.GetFileName(pair.Key), "Falcon BMS User.cfg", StringComparison.OrdinalIgnoreCase));
+
+            var evidence = new FalconBmsNativeEvidence(
+                contextId,
+                Path.GetFileName(keyEntry.Key),
+                keyEntry.Value,
+                sortingEntry.Key is null ? null : sortingEntry.Value,
+                userCfgEntry.Key is null ? null : userCfgEntry.Value);
+
+            return Project(evidence);
+        }
+
+        /// <inheritdoc/>
+        public override SimProfileExportPlan Export(ProfileDocument profile, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var evidence = ReadEvidence(profile);
+                var files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    [evidence.KeyFileName] = evidence.KeyText
+                };
+                if (!string.IsNullOrWhiteSpace(evidence.DeviceSortingText))
+                    files["DeviceSorting.txt"] = evidence.DeviceSortingText;
+                return new(files, []);
+            }
+            catch (Exception error) when (error is InvalidOperationException or InvalidDataException)
+            {
+                return new(new Dictionary<string, string>(StringComparer.Ordinal), [new("BMS_EXPORT_INVALID", error.Message, true)]);
+            }
+        }
+
+        /// <inheritdoc/>
+        public override ICommandCatalog GetCatalog(ProfileDocument profile)
+        {
+            var evidence = ReadEvidence(profile);
+            var devices = ParseDevices(evidence.DeviceSortingText);
+            var config = ParseUserConfig(evidence.UserConfigText, devices.Count);
+            return new FalconBmsCommandCatalog(FalconBmsKeyParser.Parse(evidence.KeyText, config));
+        }
+
+        /// <inheritdoc/>
+        public ISimNativeEdit CreateRebindEdit(string commandId, string slot, IReadOnlyList<string> canonicalKeys, BindingMode mode, string? logicalDeviceId = null)
+        {
+            ArgumentNullException.ThrowIfNull(canonicalKeys);
+            if (canonicalKeys.Count == 0)
+                throw new ArgumentException("At least one input key is required.", nameof(canonicalKeys));
+            if (!FalconBmsCommandCatalog.TryParseCommandId(commandId, out var callback))
+                throw new ArgumentException("Invalid Falcon BMS command identifier: " + commandId, nameof(commandId));
+
+            return new FalconBmsNativeEdit(this, callback, slot, canonicalKeys[0], logicalDeviceId);
+        }
+
+        /// <inheritdoc/>
+        public ISimNativeEdit CreateClearEdit(string commandId, string slot, string? logicalDeviceId = null)
+        {
+            if (!FalconBmsCommandCatalog.TryParseCommandId(commandId, out var callback))
+                throw new ArgumentException("Invalid Falcon BMS command identifier: " + commandId, nameof(commandId));
+
+            return new FalconBmsNativeEdit(this, callback, slot, null, logicalDeviceId);
+        }
+
+        /// <summary>Rebinds one Falcon BMS callback to a DX button or POV hat slot and re-projects the profile losslessly.</summary>
+        public ProfileDocument RebindAction(ProfileDocument profile, string callback, string slot, string canonicalKey, string? logicalDeviceId = null)
+        {
+            var evidence = ReadEvidence(profile);
+            var devices = ParseDevices(evidence.DeviceSortingText);
+            var config = ParseUserConfig(evidence.UserConfigText, Math.Max(devices.Count, 1));
+            var doc = FalconBmsKeyParser.Parse(evidence.KeyText, config);
+            var isShifted = string.Equals(slot, "Shifted", StringComparison.OrdinalIgnoreCase)
+                || canonicalKey.EndsWith("+SHIFT", StringComparison.OrdinalIgnoreCase);
+
+            FalconBmsKeyDocument updated;
+            if (TryParseCanonicalPov(canonicalKey, out var povHatIndex, out var direction))
+            {
+                updated = doc.WithPovBinding(callback, povHatIndex, direction);
+            }
+            else if (TryParseCanonicalButton(canonicalKey, out var buttonNumber))
+            {
+                var deviceIndex = ResolveDeviceIndex(logicalDeviceId, devices);
+                if (isShifted && config.PinkyShiftMagnitude <= 0)
+                    doc = FalconBmsKeyParser.Parse(evidence.KeyText, config with { PinkyShiftMagnitude = Math.Max(devices.Count, deviceIndex + 1) * config.ButtonsPerDevice });
+                updated = doc.WithDxBinding(callback, deviceIndex, buttonNumber, isShifted);
+            }
+            else
+            {
+                throw new ArgumentException("Unsupported Falcon BMS input key: " + canonicalKey, nameof(canonicalKey));
+            }
+
+            return Project(evidence with { KeyText = updated.Serialize() }, profile.ProfileId, profile.Name);
+        }
+
+        /// <summary>Clears any DX button or POV hat binding for the specified callback and slot losslessly.</summary>
+        public ProfileDocument ClearAction(ProfileDocument profile, string callback, string slot, string? logicalDeviceId = null)
+        {
+            var evidence = ReadEvidence(profile);
+            var devices = ParseDevices(evidence.DeviceSortingText);
+            var config = ParseUserConfig(evidence.UserConfigText, devices.Count);
+            var doc = FalconBmsKeyParser.Parse(evidence.KeyText, config);
+            var wantShifted = string.Equals(slot, "Shifted", StringComparison.OrdinalIgnoreCase);
+            var filterDevice = TryParseLogicalDeviceIndex(logicalDeviceId, out var parsedIdx) ? parsedIdx : (int?)null;
+
+            var updated = doc;
+            foreach (var dx in doc.DxBindings.Where(b =>
+                string.Equals(b.Callback, callback, StringComparison.OrdinalIgnoreCase) &&
+                b.IsShifted == wantShifted &&
+                (filterDevice is null || b.DeviceIndex == filterDevice.Value)))
+            {
+                updated = updated.WithoutDxBinding(dx.DeviceIndex, dx.DeviceButtonNumber, dx.IsShifted, dx.IsRelease);
+            }
+
+            if (!wantShifted)
+            {
+                foreach (var pov in doc.PovBindings.Where(p => string.Equals(p.Callback, callback, StringComparison.OrdinalIgnoreCase)))
+                    updated = updated.WithoutPovBinding(pov.PovHatIndex, pov.Direction);
+            }
+
+            return Project(evidence with { KeyText = updated.Serialize() }, profile.ProfileId, profile.Name);
+        }
+        #endregion END Public
+
+        #region BEGIN private helpers
+        private FalconBmsNativeEvidence ReadEvidence(ProfileDocument profile) =>
+            ReadStrictEvidence<FalconBmsNativeEvidence>(
+                profile, SimId, EvidenceKey,
+                "Invalid Falcon BMS profile envelope.",
+                "Falcon BMS native evidence is missing.");
+
+        private ProfileDocument Project(FalconBmsNativeEvidence evidence, string? existingProfileId = null, string? existingName = null)
+        {
+            var parsedDevices = ParseDevices(evidence.DeviceSortingText);
+            var config = ParseUserConfig(evidence.UserConfigText, Math.Max(parsedDevices.Count, 1));
+            var doc = FalconBmsKeyParser.Parse(evidence.KeyText, config);
+
+            var deviceMap = parsedDevices.ToDictionary(d => d.Index);
+            foreach (var dx in doc.DxBindings)
+            {
+                if (!deviceMap.ContainsKey(dx.DeviceIndex))
+                {
+                    deviceMap[dx.DeviceIndex] = new FalconBmsDeviceEntry(
+                        dx.DeviceIndex,
+                        Guid.Empty,
+                        string.Create(CultureInfo.InvariantCulture, $"Controller {dx.DeviceIndex + 1}"));
+                }
+            }
+            if (deviceMap.Count == 0)
+                deviceMap[0] = new FalconBmsDeviceEntry(0, Guid.Empty, "Primary Flight Controller");
+
+            var logicalDevices = new Dictionary<int, LogicalDevice>();
+            foreach (var entry in deviceMap.Values.OrderBy(d => d.Index))
+            {
+                var logicalId = LogicalDeviceId(entry.Index);
+                logicalDevices[entry.Index] = new LogicalDevice
+                {
+                    LogicalId = logicalId,
+                    ContextId = evidence.ContextId,
+                    Identity = new PhysicalDeviceIdentity
+                    {
+                        InstanceId = entry.ProductGuid == Guid.Empty ? logicalId : "{" + entry.ProductGuid.ToString("D", CultureInfo.InvariantCulture).ToUpperInvariant() + "}",
+                        WindowsName = entry.DisplayName,
+                        VendorId = entry.VendorId ?? 0,
+                        ProductId = entry.ProductId ?? 0,
+                        SimSpecificIds = new Dictionary<string, string>(StringComparer.Ordinal)
+                        {
+                            ["bms.deviceIndex"] = entry.Index.ToString(CultureInfo.InvariantCulture),
+                            ["bms.deviceName"] = entry.DisplayName
+                        }
+                    }
+                };
+            }
+
+            foreach (var dx in doc.DxBindings)
+            {
+                var device = logicalDevices[dx.DeviceIndex];
+                var modifiers = dx.IsShifted
+                    ? new List<Modifier> { new() { Source = device.LogicalId, Value = "PINKY_SHIFT" } }
+                    : new List<Modifier>();
+                device.Buttons.Add(new ButtonBinding
+                {
+                    CommandId = FalconBmsCommandCatalog.CommandId(dx.Callback),
+                    SourceButton = dx.InputKey,
+                    Mode = dx.IsRelease ? BindingMode.Hold : BindingMode.Press,
+                    Modifiers = modifiers,
+                    SimSpecific = new Dictionary<string, object>(StringComparer.Ordinal)
+                    {
+                        ["bms.callback"] = dx.Callback,
+                        ["bms.slot"] = dx.IsShifted ? "Shifted" : "Primary",
+                        ["bms.globalButtonIndex"] = dx.GlobalButtonIndex
+                    }
+                });
+            }
+
+            var orderedDevices = logicalDevices.OrderBy(pair => pair.Key).Select(pair => pair.Value).ToList();
+            var primaryDevice = orderedDevices[0];
+            foreach (var pov in doc.PovBindings)
+            {
+                primaryDevice.Buttons.Add(new ButtonBinding
+                {
+                    CommandId = FalconBmsCommandCatalog.CommandId(pov.Callback),
+                    SourceButton = pov.InputKey,
+                    Mode = BindingMode.Press,
+                    SimSpecific = new Dictionary<string, object>(StringComparer.Ordinal)
+                    {
+                        ["bms.callback"] = pov.Callback,
+                        ["bms.slot"] = "Primary",
+                        ["bms.povHatIndex"] = pov.PovHatIndex,
+                        ["bms.povDirection"] = pov.Direction
+                    }
+                });
+            }
+
+            var name = string.IsNullOrWhiteSpace(existingName) ? Path.GetFileNameWithoutExtension(evidence.KeyFileName) : existingName;
+            return new ProfileDocument
+            {
+                SchemaVersion = 1,
+                BackendId = SimId,
+                BackendVersion = 1,
+                ContextId = evidence.ContextId,
+                ProfileId = string.IsNullOrWhiteSpace(existingProfileId)
+                    ? "falcon-bms/" + evidence.ContextId + "/" + Path.GetFileNameWithoutExtension(evidence.KeyFileName)
+                    : existingProfileId,
+                Name = name,
+                Devices = orderedDevices,
+                Metadata = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["bms.keyFileName"] = evidence.KeyFileName
+                },
+                NativeData = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+                {
+                    [EvidenceKey] = JsonSerializer.SerializeToElement(evidence)
+                }
+            };
+        }
+
+        private static string LogicalDeviceId(int index) =>
+            string.Create(CultureInfo.InvariantCulture, $"bms:{index}");
+
+        private static IReadOnlyList<FalconBmsDeviceEntry> ParseDevices(string? text) =>
+            string.IsNullOrWhiteSpace(text) ? [] : FalconBmsDeviceSortingParser.Parse(text);
+
+        private static FalconBmsUserConfig ParseUserConfig(string? text, int deviceCount) =>
+            string.IsNullOrWhiteSpace(text)
+                ? new FalconBmsUserConfig(128, deviceCount * 128)
+                : FalconBmsUserConfig.Parse(text, deviceCount);
+
+        private static int ResolveDeviceIndex(string? logicalDeviceId, IReadOnlyList<FalconBmsDeviceEntry> devices) =>
+            TryParseLogicalDeviceIndex(logicalDeviceId, out var idx) ? idx : devices.Count > 0 ? devices[0].Index : 0;
+
+        private static bool TryParseLogicalDeviceIndex(string? logicalDeviceId, out int index)
+        {
+            index = 0;
+            if (string.IsNullOrWhiteSpace(logicalDeviceId) || !logicalDeviceId.StartsWith("bms:", StringComparison.Ordinal))
+                return false;
+            return int.TryParse(logicalDeviceId["bms:".Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out index) && index >= 0;
+        }
+
+        private static bool TryParseCanonicalButton(string canonicalKey, out int buttonNumber)
+        {
+            buttonNumber = 0;
+            var key = canonicalKey.Trim();
+            if (key.EndsWith("+SHIFT", StringComparison.OrdinalIgnoreCase))
+                key = key[..^"+SHIFT".Length];
+            if (!key.StartsWith("JOY_BTN", StringComparison.OrdinalIgnoreCase))
+                return false;
+            return int.TryParse(key["JOY_BTN".Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out buttonNumber) && buttonNumber >= 1;
+        }
+
+        private static bool TryParseCanonicalPov(string canonicalKey, out int povHatIndex, out int direction)
+        {
+            povHatIndex = 0;
+            direction = 0;
+            var key = canonicalKey.Trim().ToUpperInvariant();
+            if (!key.StartsWith("JOY_BTN_POV", StringComparison.Ordinal))
+                return false;
+            var rest = key["JOY_BTN_POV".Length..];
+            var underscore = rest.IndexOf('_');
+            if (underscore <= 0 || underscore >= rest.Length - 1)
+                return false;
+            if (!int.TryParse(rest[..underscore], NumberStyles.Integer, CultureInfo.InvariantCulture, out var oneBasedHat) || oneBasedHat < 1)
+                return false;
+
+            povHatIndex = oneBasedHat - 1;
+            return PovDirections.TryGetValue(rest[(underscore + 1)..], out direction);
+        }
+        #endregion END private helpers
+    }
+}

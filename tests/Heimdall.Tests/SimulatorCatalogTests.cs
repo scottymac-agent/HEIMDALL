@@ -14,12 +14,13 @@ namespace Heimdall.Tests
         {
             var catalog = SimulatorCatalog.Default;
 
-            Assert.Equal(5, catalog.All.Count);
+            Assert.Equal(6, catalog.All.Count);
             Assert.Equal("DCS World", catalog.DisplayNameFor("dcs"));
             Assert.Equal("Elite Dangerous", catalog.DisplayNameFor("elite-dangerous"));
             Assert.Equal("Star Wars: Squadrons", catalog.DisplayNameFor("star-wars-squadrons"));
             Assert.Equal("War Thunder", catalog.DisplayNameFor("war-thunder"));
             Assert.Equal("MSFS 2020", catalog.DisplayNameFor("msfs-2020"));
+            Assert.Equal("Falcon BMS", catalog.DisplayNameFor("falcon-bms"));
             Assert.Equal("unknown-sim", catalog.DisplayNameFor("unknown-sim"));
             Assert.Equal("Unknown simulator", catalog.DisplayNameFor(null));
             Assert.Equal("Unknown simulator", catalog.DisplayNameFor("   "));
@@ -31,6 +32,7 @@ namespace Heimdall.Tests
             Assert.Equal("star-wars-squadrons", catalog.FindByPickerIndex(2)?.BackendId);
             Assert.Equal("war-thunder", catalog.FindByPickerIndex(3)?.BackendId);
             Assert.Equal("msfs-2020", catalog.FindByPickerIndex(4)?.BackendId);
+            Assert.Equal("falcon-bms", catalog.FindByPickerIndex(5)?.BackendId);
             Assert.Null(catalog.FindByPickerIndex(-1));
             Assert.Null(catalog.FindByPickerIndex(99));
 
@@ -46,18 +48,18 @@ namespace Heimdall.Tests
         [Fact]
         public void With_extends_catalog_immutably_and_replaces_existing_backend_ids()
         {
-            var il2 = new SimulatorDescriptor("il2-sturmovik", "IL-2 Sturmovik", "IL2", "Il2", "Il2WorkspaceWindow", "IL-2 workspace", 5);
+            var il2 = new SimulatorDescriptor("il2-sturmovik", "IL-2 Sturmovik", "IL2", "Il2", "Il2WorkspaceWindow", "IL-2 workspace", 6);
             var extended = SimulatorCatalog.Default.With(il2);
 
             Assert.Null(SimulatorCatalog.Default.Find("il2-sturmovik"));
-            Assert.Equal(6, extended.All.Count);
+            Assert.Equal(7, extended.All.Count);
             Assert.Equal("IL-2 Sturmovik", extended.DisplayNameFor("il2-sturmovik"));
-            Assert.Equal("il2-sturmovik", extended.FindByPickerIndex(5)?.BackendId);
+            Assert.Equal("il2-sturmovik", extended.FindByPickerIndex(6)?.BackendId);
 
             var renamed = extended.With(il2 with { DisplayName = "IL-2 Great Battles" });
-            Assert.Equal(6, renamed.All.Count);
+            Assert.Equal(7, renamed.All.Count);
             Assert.Equal("IL-2 Great Battles", renamed.DisplayNameFor("il2-sturmovik"));
-            Assert.Equal("il2-sturmovik", renamed.FindByPickerIndex(5)?.BackendId);
+            Assert.Equal("il2-sturmovik", renamed.FindByPickerIndex(6)?.BackendId);
         }
 
         /// <summary>Catalog constructor and With reject duplicate backend IDs, duplicate picker indices, and invalid picker indices.</summary>

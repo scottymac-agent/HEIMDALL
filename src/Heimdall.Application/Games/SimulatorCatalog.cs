@@ -55,8 +55,14 @@ namespace Heimdall.Application.Games
                 CardSubtitle: "Aircraft controller XML profiles",
                 CardActionLabel: "Select controls profile →");
 
+        /// <summary>Gets the built-in Falcon BMS simulator descriptor.</summary>
+        public static SimulatorDescriptor FalconBms { get; } =
+            new("falcon-bms", "Falcon BMS", "FalconBms", "FalconBms", "FalconBmsWorkspaceWindow", "Falcon BMS workspace", 5,
+                CardSubtitle: "HOTAS .key & DeviceSorting profiles",
+                CardActionLabel: "Select controls profile →");
+
         /// <summary>Gets the built-in HEIMDALL simulator catalog.</summary>
-        public static SimulatorCatalog Default { get; } = new([Dcs, EliteDangerous, Squadrons, WarThunder, Msfs2020]);
+        public static SimulatorCatalog Default { get; } = new([Dcs, EliteDangerous, Squadrons, WarThunder, Msfs2020, FalconBms]);
 
         /// <summary>Gets all registered simulator descriptors in declaration order.</summary>
         public IReadOnlyList<SimulatorDescriptor> All => _all;

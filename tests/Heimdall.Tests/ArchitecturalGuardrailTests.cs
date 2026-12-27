@@ -6,6 +6,7 @@ using Heimdall.Application.VisualConfig;
 using Heimdall.Dcs;
 using Heimdall.Domain;
 using Heimdall.EliteDangerous;
+using Heimdall.FalconBms;
 using Heimdall.Infrastructure;
 using Heimdall.Msfs2020;
 using Heimdall.Packaging;
@@ -29,16 +30,17 @@ namespace Heimdall.Tests
         private static readonly Assembly SquadronsAssembly = typeof(SquadronsProfileBackend).Assembly;
         private static readonly Assembly WarThunderAssembly = typeof(WarThunderProfileBackend).Assembly;
         private static readonly Assembly Msfs2020Assembly = typeof(Msfs2020ProfileBackend).Assembly;
+        private static readonly Assembly FalconBmsAssembly = typeof(FalconBmsProfileBackend).Assembly;
 
         private static readonly Assembly[] AllLibraryAssemblies =
         [
             DomainAssembly, ApplicationAssembly, InfrastructureAssembly, RenderingAssembly, PackagingAssembly,
-            DcsAssembly, EliteAssembly, SquadronsAssembly, WarThunderAssembly, Msfs2020Assembly
+            DcsAssembly, EliteAssembly, SquadronsAssembly, WarThunderAssembly, Msfs2020Assembly, FalconBmsAssembly
         ];
 
         private static readonly Assembly[] SimulatorAssemblies =
         [
-            DcsAssembly, EliteAssembly, SquadronsAssembly, WarThunderAssembly, Msfs2020Assembly
+            DcsAssembly, EliteAssembly, SquadronsAssembly, WarThunderAssembly, Msfs2020Assembly, FalconBmsAssembly
         ];
 
         #region BEGIN Public
@@ -49,7 +51,7 @@ namespace Heimdall.Tests
             AssertHeimdallReferences(DomainAssembly);
             AssertHeimdallReferences(ApplicationAssembly, "Heimdall.Domain");
 
-            foreach (var leaf in new[] { InfrastructureAssembly, RenderingAssembly, PackagingAssembly, EliteAssembly, SquadronsAssembly, WarThunderAssembly, Msfs2020Assembly })
+            foreach (var leaf in new[] { InfrastructureAssembly, RenderingAssembly, PackagingAssembly, EliteAssembly, SquadronsAssembly, WarThunderAssembly, Msfs2020Assembly, FalconBmsAssembly })
                 AssertHeimdallReferences(leaf, "Heimdall.Application", "Heimdall.Domain");
 
             AssertHeimdallReferences(DcsAssembly, "Heimdall.Application", "Heimdall.Domain", "Heimdall.Rendering", "Heimdall.Packaging");
