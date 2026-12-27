@@ -8,7 +8,7 @@ using Heimdall.Domain.MultiSim;
 namespace Heimdall.FalconBms
 {
     /// <summary>Native Falcon BMS 4.38+ profile backend preserving <c>.key</c> and <c>DeviceSorting.txt</c> files losslessly.</summary>
-    public sealed class FalconBmsProfileBackend : SimProfileBackendBase, IGenericBindingEditor, IGenericFolderImporter, IGenericCompanionSourceLoader, IGenericBinaryExportProvider, ISimDeviceReferenceMatcher
+    public sealed class FalconBmsProfileBackend : SimProfileBackendBase, IGenericBindingEditor, IGenericFolderImporter, IGenericCompanionSourceLoader, IGenericBinaryExportProvider, INativeControllerCreator, ISimControllerRemoval, ISimDeviceReferenceMatcher
     {
         private const string EvidenceKey = "falcon-bms.v1";
         private static readonly string[] Slots = ["Primary", "Shifted"];
@@ -66,6 +66,92 @@ namespace Heimdall.FalconBms
             if (File.Exists(axisPath))
                 sources["axismapping.dat.base64"] = Convert.ToBase64String(File.ReadAllBytes(axisPath));
             return sources;
+        }
+
+        /// <inheritdoc/>
+        public ProfileDocument AddNativeController(ProfileDocument profile, string nativeName, ControllerObservation? observation = null)
+        {
+            ArgumentNullException.ThrowIfNull(profile);
+            ArgumentException.ThrowIfNullOrWhiteSpace(nativeName);
+
+            var evidence = ReadEvidence(profile);
+            var existingDevices = BuildEffectiveDeviceEntries(evidence);
+            var oldConfig = ParseUserConfig(evidence.UserConfigText, Math.Max(existingDevices.Count, 1));
+            var doc = FalconBmsKeyParser.Parse(evidence.KeyText, oldConfig);
+
+            var productGuid = observation?.Device.ProductGuid is { } prod && prod != Guid.Empty
+                ? prod
+                : Guid.NewGuid();
+            var newIndex = existingDevices.Count;
+            var updatedDevices = existingDevices
+                .Append(new FalconBmsDeviceEntry(newIndex, productGuid, nativeName.Trim()))
+                .ToArray();
+
+            var newShift = updatedDevices.Length * oldConfig.ButtonsPerDevice;
+            var updatedDoc = doc.ReindexDevices(i => i, newShift);
+            var updatedSorting = FalconBmsDeviceSortingParser.Serialize(updatedDevices) + "\r\n";
+            var updatedUserCfg = FalconBmsUserConfig.WithPinkyShiftMagnitude(evidence.UserConfigText, oldConfig.ButtonsPerDevice, newShift);
+            var updatedAxisBase64 = ReindexAxisBase64(evidence.AxisMappingBase64, i => i, updatedDevices.Length);
+
+            var updatedEvidence = evidence with
+            {
+                KeyText = updatedDoc.Serialize(),
+                DeviceSortingText = updatedSorting,
+                UserConfigText = updatedUserCfg,
+                AxisMappingBase64 = updatedAxisBase64
+            };
+            return Project(updatedEvidence, profile.ProfileId, profile.Name);
+        }
+
+        /// <inheritdoc/>
+        public SimControllerRemoval RemoveController(ProfileDocument profile, string logicalId)
+        {
+            ArgumentNullException.ThrowIfNull(profile);
+            ArgumentException.ThrowIfNullOrWhiteSpace(logicalId);
+
+            if (!TryParseLogicalDeviceIndex(logicalId, out var removedIndex))
+                throw new InvalidOperationException("Selected controller was not found in this Falcon BMS profile.");
+
+            var evidence = ReadEvidence(profile);
+            var existingDevices = BuildEffectiveDeviceEntries(evidence);
+            if (removedIndex < 0 || removedIndex >= existingDevices.Count)
+                throw new InvalidOperationException("Selected controller was not found in this Falcon BMS profile.");
+            if (existingDevices.Count <= 1)
+                throw new InvalidOperationException("A Falcon BMS profile must retain at least one controller. Use Delete to remove the entire profile.");
+
+            var removedEntry = existingDevices[removedIndex];
+            var oldConfig = ParseUserConfig(evidence.UserConfigText, existingDevices.Count);
+            var doc = FalconBmsKeyParser.Parse(evidence.KeyText, oldConfig);
+
+            var remainingEntries = new List<FalconBmsDeviceEntry>(existingDevices.Count - 1);
+            var idRemap = new Dictionary<string, string>(StringComparer.Ordinal);
+            for (var i = 0; i < existingDevices.Count; i++)
+            {
+                if (i == removedIndex) continue;
+                var newIdx = remainingEntries.Count;
+                var old = existingDevices[i];
+                remainingEntries.Add(new FalconBmsDeviceEntry(newIdx, old.ProductGuid, old.DisplayName, old.RawLine));
+                idRemap[LogicalDeviceId(i)] = LogicalDeviceId(newIdx);
+            }
+
+            int? MapIndex(int oldIdx) => oldIdx == removedIndex ? null : oldIdx > removedIndex ? oldIdx - 1 : oldIdx;
+
+            var newShift = remainingEntries.Count * oldConfig.ButtonsPerDevice;
+            var updatedDoc = doc.ReindexDevices(MapIndex, newShift);
+            var updatedSorting = FalconBmsDeviceSortingParser.Serialize(remainingEntries) + "\r\n";
+            var updatedUserCfg = FalconBmsUserConfig.WithPinkyShiftMagnitude(evidence.UserConfigText, oldConfig.ButtonsPerDevice, newShift);
+            var updatedAxisBase64 = ReindexAxisBase64(evidence.AxisMappingBase64, MapIndex, remainingEntries.Count);
+
+            var updatedEvidence = evidence with
+            {
+                KeyText = updatedDoc.Serialize(),
+                DeviceSortingText = updatedSorting,
+                UserConfigText = updatedUserCfg,
+                AxisMappingBase64 = updatedAxisBase64
+            };
+            var updatedProfile = Project(updatedEvidence, profile.ProfileId, profile.Name);
+            var summary = $"Remove controller: {removedEntry.DisplayName}\nRemoves {removedEntry.DisplayName} from DeviceSorting.txt and re-indexes remaining Falcon BMS DX buttons, Pinky Shift offset ({newShift}), and axis mappings.";
+            return new SimControllerRemoval(updatedProfile, idRemap, summary);
         }
 
         /// <inheritdoc/>
@@ -131,6 +217,8 @@ namespace Heimdall.FalconBms
                 };
                 if (!string.IsNullOrWhiteSpace(evidence.DeviceSortingText))
                     files["DeviceSorting.txt"] = evidence.DeviceSortingText;
+                if (!string.IsNullOrWhiteSpace(evidence.UserConfigText))
+                    files["Falcon BMS User.cfg"] = evidence.UserConfigText;
                 return new(files, []);
             }
             catch (Exception error) when (error is InvalidOperationException or InvalidDataException)
@@ -461,6 +549,30 @@ namespace Heimdall.FalconBms
 
         private static byte[] DecodeAxisBytes(string? base64) =>
             string.IsNullOrWhiteSpace(base64) ? [] : Convert.FromBase64String(base64);
+
+        private static string? ReindexAxisBase64(string? base64, Func<int, int?> mapDeviceIndex, int newDeviceCount)
+        {
+            var raw = DecodeAxisBytes(base64);
+            if (raw.Length != FalconBmsAxisMapping.ExpectedByteLength)
+                return base64;
+            var updated = FalconBmsAxisMapping.ReindexDevices(raw, mapDeviceIndex, newDeviceCount);
+            return updated.Length == 0 ? base64 : Convert.ToBase64String(updated);
+        }
+
+        private static List<FalconBmsDeviceEntry> BuildEffectiveDeviceEntries(FalconBmsNativeEvidence evidence)
+        {
+            var parsed = ParseDevices(evidence.DeviceSortingText);
+            if (parsed.Count > 0)
+                return parsed.ToList();
+
+            var config = ParseUserConfig(evidence.UserConfigText, 1);
+            var doc = FalconBmsKeyParser.Parse(evidence.KeyText, config);
+            var maxIdx = doc.DxBindings.Select(b => b.DeviceIndex).DefaultIfEmpty(0).Max();
+            var list = new List<FalconBmsDeviceEntry>(maxIdx + 1);
+            for (var i = 0; i <= maxIdx; i++)
+                list.Add(new FalconBmsDeviceEntry(i, Guid.Empty, string.Create(CultureInfo.InvariantCulture, $"Controller {i + 1}")));
+            return list;
+        }
 
         private static string ReadSharedText(string path)
         {

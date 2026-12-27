@@ -53,33 +53,32 @@ class DocumentationTests(unittest.TestCase):
     def test_release_workflow_gates_expensive_jobs_on_preflight(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text(encoding="utf-8")
         for job in ("quality", "windows", "inventory"):
-            self.assertIn(f"  {job}:\n    needs: preflight\n    if: needs.preflight.outputs.publish == 'true'", workflow)
-        self.assertIn("needs: [preflight, quality, windows, inventory]", workflow)
-        self.assertEqual(1, workflow.count("python scripts/check_documentation.py --version"))
-        for job in ("preflight", "quality", "windows", "inventory", "release"):
+            self.assertIn(f"  {job}:\n    needs: identity\n    if: ${{{{ needs.identity.outputs.release_eligible == 'true' }}}}", workflow)
+        self.assertIn("needs: [identity, quality, windows, inventory]", workflow)
+        self.assertIn("needs: [identity, gate]", workflow)
+        for job in ("identity", "quality", "windows", "inventory", "gate", "package", "publish"):
             self.assertEqual(1, workflow.splitlines().count(f"  {job}:"))
-        self.assertIn(r"if ($tag -notmatch '^v\d+\.\d+\.\d+\.\d+$')", workflow)
-        self.assertNotIn("\n) {", workflow)
+        self.assertIn("v1-release-identity.yml@", workflow)
+        self.assertIn("version_policy: numeric-4", workflow)
+        self.assertIn("tag_manifest_policy: tag-authoritative", workflow)
+        self.assertIn("allow_manifest_release: true", workflow)
         self.assertNotIn("      - .github/workflows/release.yml", workflow)
         self.assertIn("      - release/RELEASE-NOTES.md", workflow)
-        self.assertIn("$existingTag.object.sha -ne $env:GITHUB_SHA", workflow)
 
     def test_publication_uses_verified_tag_and_built_in_token(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text(encoding="utf-8")
         self.assertEqual(1, workflow.splitlines().count("  publish:"))
         publish = workflow.split("\n  publish:\n", 1)[1]
-        self.assertIn("needs: [preflight, release]", publish)
-        self.assertIn("actions/download-artifact@v8", publish)
-        self.assertIn('git push origin "$GITHUB_SHA:refs/tags/$RELEASE_TAG"', publish)
-        self.assertIn('"$actual" != "$GITHUB_SHA"', publish)
-        self.assertIn("gh api --paginate", publish)
-        self.assertIn("softprops/action-gh-release@v3", publish)
-        self.assertIn("GITHUB_TOKEN: ${{ github.token }}", publish)
-        self.assertIn("overwrite_files: false", publish)
+        self.assertIn("needs: [identity, gate, inventory, package]", publish)
+        self.assertIn("if: ${{ needs.identity.outputs.release_eligible == 'true' }}", publish)
+        self.assertIn("contents: write", publish)
+        self.assertIn("v1-publish-artifacts.yml@", publish)
+        self.assertIn("source_commit: ${{ needs.identity.outputs.commit }}", publish)
+        self.assertIn("release_tag: ${{ needs.identity.outputs.tag }}", publish)
+        self.assertIn("artifact_id: ${{ needs.package.outputs.artifact_id }}", publish)
+        self.assertIn("artifact_digest: ${{ needs.package.outputs.artifact_digest }}", publish)
+        self.assertIn("generate_release_notes: ${{ needs.inventory.outputs.use_notes_file != 'true' }}", publish)
         self.assertNotIn("target_commitish:", workflow)
-        self.assertLess(publish.index("Verify or create exact release tag"), publish.index("Publish tested artifacts"))
-        self.assertIn("git merge-base --is-ancestor HEAD refs/remotes/origin/main", workflow)
-        self.assertIn("generate_release_notes: true", publish)
 
     def test_invalid_version_fails(self):
         (self.root / "release/version.json").write_text('{"version":"1.1.1"}', encoding="utf-8")

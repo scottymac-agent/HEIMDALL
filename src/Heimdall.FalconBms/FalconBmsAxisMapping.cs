@@ -145,6 +145,42 @@ namespace Heimdall.FalconBms
             return buffer;
         }
 
+        /// <summary>Re-indexes device ranks inside a 504-byte <c>axismapping.dat</c> buffer after adding or removing a controller.</summary>
+        public static byte[] ReindexDevices(ReadOnlySpan<byte> data, Func<int, int?> mapDeviceIndex, int newDeviceCount)
+        {
+            ArgumentNullException.ThrowIfNull(mapDeviceIndex);
+            if (data.Length != ExpectedByteLength)
+                return [];
+
+            var buffer = data.ToArray();
+            var primaryRaw = BinaryPrimitives.ReadInt32LittleEndian(buffer.AsSpan(0, 4));
+            if (primaryRaw >= DeviceOffset)
+            {
+                var mappedPrimary = mapDeviceIndex(primaryRaw - DeviceOffset);
+                BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(0, 4), mappedPrimary is { } idx ? idx + DeviceOffset : -1);
+            }
+            BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(20, 4), Math.Max(0, newDeviceCount));
+
+            for (var slot = 0; slot < SlotDefinitions.Length; slot++)
+            {
+                var offset = HeaderBytes + (slot * RecordBytes);
+                var rawDevice = BinaryPrimitives.ReadInt32LittleEndian(buffer.AsSpan(offset, 4));
+                if (rawDevice < DeviceOffset)
+                    continue;
+                var mapped = mapDeviceIndex(rawDevice - DeviceOffset);
+                if (mapped is null)
+                {
+                    BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(offset, 4), -1);
+                    BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(offset + 4, 4), -1);
+                }
+                else
+                {
+                    BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(offset, 4), mapped.Value + DeviceOffset);
+                }
+            }
+            return buffer;
+        }
+
         /// <summary>Tries to convert a canonical HEIMDALL axis key (for example, <c>JOY_X</c>) to a BMS DirectInput axis index.</summary>
         public static bool TryParseCanonicalAxis(string canonicalKey, out int directInputAxis) =>
             CanonicalAxisToIndex.TryGetValue(canonicalKey.Trim(), out directInputAxis);

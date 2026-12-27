@@ -41,6 +41,41 @@ namespace Heimdall.FalconBms
 
             return new FalconBmsUserConfig(buttonsPerDevice, shiftMagnitude);
         }
+
+        /// <summary>Updates or appends <c>g_nHotasPinkyShiftMagnitude</c> (and <c>g_nButtonsPerDevice</c> if absent) in <c>Falcon BMS User.cfg</c>.</summary>
+        public static string WithPinkyShiftMagnitude(string? existingText, int buttonsPerDevice, int pinkyShiftMagnitude)
+        {
+            var lines = string.IsNullOrEmpty(existingText)
+                ? new List<string>()
+                : existingText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').ToList();
+            if (lines.Count > 0 && lines[^1].Length == 0)
+                lines.RemoveAt(lines.Count - 1);
+
+            var hasButtons = false;
+            var hasShift = false;
+            for (var i = 0; i < lines.Count; i++)
+            {
+                var trimmed = StripLineComment(lines[i]).Trim();
+                if (!trimmed.StartsWith("set ", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var parts = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 3) continue;
+                if (string.Equals(parts[1], "g_nButtonsPerDevice", StringComparison.OrdinalIgnoreCase))
+                    hasButtons = true;
+                else if (string.Equals(parts[1], "g_nHotasPinkyShiftMagnitude", StringComparison.OrdinalIgnoreCase))
+                {
+                    lines[i] = string.Create(CultureInfo.InvariantCulture, $"set g_nHotasPinkyShiftMagnitude {pinkyShiftMagnitude} // LAUNCHER OVERRIDE");
+                    hasShift = true;
+                }
+            }
+
+            if (!hasButtons)
+                lines.Add(string.Create(CultureInfo.InvariantCulture, $"set g_nButtonsPerDevice {buttonsPerDevice} // LAUNCHER OVERRIDE"));
+            if (!hasShift)
+                lines.Add(string.Create(CultureInfo.InvariantCulture, $"set g_nHotasPinkyShiftMagnitude {pinkyShiftMagnitude} // LAUNCHER OVERRIDE"));
+
+            return string.Join("\r\n", lines) + "\r\n";
+        }
         #endregion END Public
 
         #region BEGIN private helpers

@@ -148,6 +148,39 @@ namespace Heimdall.FalconBms
             return FalconBmsKeyParser.Parse(JoinLines(lines, LineEnding, HasTrailingNewline), UserConfig);
         }
 
+        /// <summary>Re-indexes all DX button bindings when devices are added or removed, updating Pinky-shift offsets losslessly.</summary>
+        public FalconBmsKeyDocument ReindexDevices(Func<int, int?> mapDeviceIndex, int newPinkyShiftMagnitude)
+        {
+            ArgumentNullException.ThrowIfNull(mapDeviceIndex);
+            var updatedConfig = UserConfig with { PinkyShiftMagnitude = newPinkyShiftMagnitude };
+            var lines = Lines.ToList();
+            var toRemove = new List<int>();
+
+            foreach (var dx in DxBindings)
+            {
+                if (dx.LineIndex < 0 || dx.LineIndex >= lines.Count)
+                    continue;
+                var mappedDevice = mapDeviceIndex(dx.DeviceIndex);
+                if (mappedDevice is null)
+                {
+                    toRemove.Add(dx.LineIndex);
+                    continue;
+                }
+                var newGlobal = (mappedDevice.Value * updatedConfig.ButtonsPerDevice) + (dx.DeviceButtonNumber - 1)
+                    + (dx.IsShifted ? newPinkyShiftMagnitude : 0);
+                if (newGlobal != dx.GlobalButtonIndex)
+                {
+                    var updated = dx with { DeviceIndex = mappedDevice.Value, GlobalButtonIndex = newGlobal };
+                    lines[dx.LineIndex] = updated.ToKeyLine();
+                }
+            }
+
+            foreach (var index in toRemove.OrderByDescending(i => i))
+                lines.RemoveAt(index);
+
+            return FalconBmsKeyParser.Parse(JoinLines(lines, LineEnding, HasTrailingNewline), updatedConfig);
+        }
+
         /// <summary>Serializes the document back to Falcon BMS <c>.key</c> text, preserving untouched lines and line endings.</summary>
         public string Serialize() => JoinLines(Lines, LineEnding, HasTrailingNewline);
         #endregion END Public
