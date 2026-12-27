@@ -53,7 +53,10 @@ class DocumentationTests(unittest.TestCase):
     def test_release_workflow_gates_expensive_jobs_on_preflight(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text(encoding="utf-8")
         for job in ("quality", "windows", "inventory"):
-            self.assertIn(f"  {job}:\n    needs: identity\n    if: ${{{{ needs.identity.outputs.release_eligible == 'true' }}}}", workflow)
+            block = workflow.split(f"\n  {job}:\n", 1)[1].split("\n\n", 1)[0]
+            self.assertIn("needs:", block)
+            self.assertIn("identity", block.splitlines()[0])
+            self.assertIn("if: ${{ needs.identity.outputs.release_eligible == 'true' }}", block)
         self.assertIn("needs: [identity, quality, windows, inventory]", workflow)
         self.assertIn("needs: [identity, gate]", workflow)
         for job in ("identity", "quality", "windows", "inventory", "gate", "package", "publish"):

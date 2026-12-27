@@ -1385,7 +1385,7 @@ namespace Heimdall.App.Games
             LogicalDevice device, Dictionary<string, SimCommand> commands, string inputKey)
         {
             var list = new List<(string, string, string)>();
-            foreach (var button in device.Buttons.Where(b => string.Equals(b.SourceButton, inputKey, StringComparison.Ordinal)))
+            foreach (var button in device.Buttons.Where(b => ControlInputMatches(b.SourceButton, inputKey)))
                 list.Add((button.CommandId, commands.GetValueOrDefault(button.CommandId)?.DisplayName ?? button.CommandId, ReadSlot(button.SimSpecific)));
             foreach (var axis in device.Axes.Where(a => string.Equals(a.SourceAxis, inputKey, StringComparison.Ordinal)))
                 list.Add((axis.CommandId, commands.GetValueOrDefault(axis.CommandId)?.DisplayName ?? axis.CommandId, ReadSlot(axis.SimSpecific)));
@@ -1436,11 +1436,12 @@ namespace Heimdall.App.Games
         {
             foreach (var button in device.Buttons)
             {
-                if (!string.Equals(button.SourceButton, inputKey, StringComparison.Ordinal)) continue;
+                if (!ControlInputMatches(button.SourceButton, inputKey)) continue;
                 var command = commands.GetValueOrDefault(button.CommandId);
                 if (selectedContext != "All" && command?.Category != selectedContext) continue;
                 var label = command?.DisplayName ?? button.CommandId;
-                yield return button.Modifiers.Count > 0 ? label + " [Chord]" : label;
+                var isShift = button.SourceButton.EndsWith("+SHIFT", StringComparison.OrdinalIgnoreCase);
+                yield return isShift ? label + " [SHIFT]" : button.Modifiers.Count > 0 ? label + " [Chord]" : label;
             }
             foreach (var axis in device.Axes)
             {
@@ -1449,6 +1450,23 @@ namespace Heimdall.App.Games
                 if (selectedContext != "All" && command?.Category != selectedContext) continue;
                 yield return command?.DisplayName ?? axis.CommandId;
             }
+        }
+
+        private static bool ControlInputMatches(string sourceButton, string controlInputKey)
+        {
+            var normalizedSource = NormalizeControlKey(sourceButton);
+            var normalizedControl = NormalizeControlKey(controlInputKey);
+            return string.Equals(normalizedSource, normalizedControl, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string NormalizeControlKey(string key)
+        {
+            var trimmed = key.Trim();
+            if (trimmed.EndsWith("+SHIFT", StringComparison.OrdinalIgnoreCase))
+                trimmed = trimmed[..^"+SHIFT".Length];
+            if (trimmed.StartsWith("JOY_POV", StringComparison.OrdinalIgnoreCase))
+                return "JOY_BTN_POV" + trimmed["JOY_POV".Length..];
+            return trimmed;
         }
 
         private bool ConfirmLeave()

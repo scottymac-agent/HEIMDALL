@@ -88,10 +88,14 @@ namespace Heimdall.Tests
             Assert.Contains(avaButtons, b =>
                 b.CommandId == "falcon-bms:AFBrakesIn" && b.SourceButton == "JOY_BTN4+SHIFT" && b.Modifiers.Count == 1);
 
-            // Rebind POV direction R
+            // Rebind POV direction R (JOY_BTN_POV1_R) and direction U via Warthog template key (JOY_POV1_U)
             var povEdit = backend.CreateRebindEdit("falcon-bms:SimTrimNoseDown", "Primary", ["JOY_BTN_POV1_R"], BindingMode.Press, "bms:0");
             var withPov = povEdit.Apply(withShifted);
             Assert.Contains(withPov.Devices[0].Buttons, b => b.SourceButton == "JOY_BTN_POV1_R");
+
+            var warthogPovEdit = backend.CreateRebindEdit("falcon-bms:SimTrimNoseDown", "Primary", ["JOY_POV1_U"], BindingMode.Press, "bms:0");
+            var withWarthogPov = warthogPovEdit.Apply(withPov);
+            Assert.Contains(withWarthogPov.Devices[0].Buttons, b => b.SourceButton == "JOY_BTN_POV1_U");
 
             // Clear shifted binding
             var clearShifted = backend.CreateClearEdit("falcon-bms:AFBrakesIn", "Shifted", "bms:1");
