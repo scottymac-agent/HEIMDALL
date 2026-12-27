@@ -308,14 +308,30 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: actions/setup-python@v7
-        if: runner.os != 'Linux' || runner.environment != 'self-hosted'
+      - name: Set up hosted Linux Python
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+      - name: Verify portable Windows Python
+        if: runner.os == 'Windows'
+        id: asset-python
+        uses: ScottyMac52/shared-github-workflows/.github/actions/portable-python@647db7df901f701d205603a6adc68ea42f069a7d
+        with:
+          version: '3.12.10'
       - name: Test exporter behavior and all twelve pinned SVGs
         run: node --test --experimental-test-coverage --test-coverage-include="scripts/asset-authoring/*.mjs" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=asset-authoring-coverage.info tests/asset-authoring/*.test.mjs
-      - name: Enforce independent exporter module 80/80 coverage
-        run: python scripts/check_asset_coverage.py asset-authoring-coverage.info
+      - name: Enforce independent exporter module 80/80 coverage (Linux)
+        if: runner.os == 'Linux'
+        run: python3 scripts/check_asset_coverage.py asset-authoring-coverage.info
+      - name: Enforce independent exporter module 80/80 coverage (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          ASSET_PYTHON: ${{ steps.asset-python.outputs.python_path }}
+        run: |
+          & $env:ASSET_PYTHON scripts/check_asset_coverage.py asset-authoring-coverage.info
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
         with:
           name: asset-authoring-coverage-${{ matrix.os }}
