@@ -8,6 +8,7 @@ on:
     paths:
       - release/version.json
       - release/RELEASE-NOTES.md
+  # Manual branch dispatch is non-publishing; use Validate Shared Release Candidate for testing.
   workflow_dispatch:
 
 permissions:
@@ -18,108 +19,56 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  preflight:
-    runs-on: ${{ fromJSON((github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]')) && '["ubuntu-latest"]' || vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]') }}
-    outputs:
-      tag: ${{ steps.version.outputs.tag }}
-      value: ${{ steps.version.outputs.value }}
-      publish: ${{ steps.version.outputs.publish }}
-      use_notes_file: ${{ steps.version.outputs.use_notes_file }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - name: Prepare self-hosted Linux tools
-        if: runner.os == 'Linux' && runner.environment == 'self-hosted'
-        uses: ScottyMac52/shared-github-workflows/.github/actions/setup-linux-tools@2156362d10210cc0199fae175e895a0aa57dd7d1
-        with:
-          powershell: 'true'
-      - uses: actions/setup-python@v7
-        if: runner.os != 'Linux' || runner.environment != 'self-hosted'
-        with:
-          python-version: '3.12'
-      - name: Resolve version and protect existing releases
-        id: version
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ('${{ github.actor }}' -eq 'dependabot[bot]') { throw 'Dependabot cannot publish releases.' }
-          $isTag = '${{ github.ref }}'.StartsWith('refs/tags/')
-          if ($isTag) {
-            git merge-base --is-ancestor HEAD refs/remotes/origin/main
-            if ($LASTEXITCODE -ne 0) { throw 'Release tags must point to a commit merged to main.' }
-            $tag = '${{ github.ref_name }}'
-          } else {
-            if ('${{ github.ref }}' -ne 'refs/heads/main') { throw 'Release requests must be merged to main.' }
-            $version = (Get-Content release/version.json -Raw | ConvertFrom-Json).version
-            $tag = "v$version"
-          }
-          if ($tag -notmatch '^v\d+\.\d+\.\d+\.\d+$') { throw 'Invalid four-component release tag.' }
-          if ($isTag) {
-            python scripts/check_documentation.py
-            if ($LASTEXITCODE -ne 0) { throw 'Documentation check failed.' }
-            $heading = (Get-Content release/RELEASE-NOTES.md -TotalCount 1).Trim()
-            $useNotes = if ($heading -eq "# HEIMDALL $tag") { 'true' } else { 'false' }
-          } else {
-            python scripts/check_documentation.py --version $tag.Substring(1)
-            if ($LASTEXITCODE -ne 0) { throw 'Release metadata mismatch. Merge the version manifest and notes on main before publishing; do not create tags manually.' }
-            $useNotes = 'true'
-          }
-          "tag=$tag" >> $env:GITHUB_OUTPUT
-          "value=$($tag.Substring(1))" >> $env:GITHUB_OUTPUT
-          "use_notes_file=$useNotes" >> $env:GITHUB_OUTPUT
-          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
-          $url = '${{ github.api_url }}/repos/${{ github.repository }}/releases/tags/' + $tag
-          try {
-            $existing = Invoke-RestMethod -Uri $url -Headers $headers
-          } catch {
-            if ([int]$_.Exception.Response.StatusCode -ne 404) { throw }
-          }
-          if ($existing) {
-            if ('${{ github.ref }}' -eq 'refs/heads/main') {
-              "publish=false" >> $env:GITHUB_OUTPUT
-              Write-Output 'This documented version is already published. No release or historical asset will be changed. Bump the version and notes together to publish another release.'
-              exit 0
-            }
-            throw 'This release already exists; historical assets will not be replaced.'
-          }
-          if ('${{ github.ref }}' -eq 'refs/heads/main') {
-            $tagUrl = '${{ github.api_url }}/repos/${{ github.repository }}/git/ref/tags/' + $tag
-            try { $existingTag = Invoke-RestMethod -Uri $tagUrl -Headers $headers }
-            catch { if ([int]$_.Exception.Response.StatusCode -ne 404) { throw } }
-            if ($existingTag -and ($existingTag.object.type -ne 'commit' -or $existingTag.object.sha -ne $env:GITHUB_SHA)) {
-              throw 'Unpublished tag points to another commit. Dispatch Release explicitly on that tag after validating its source, or recover the tag with a maintainer-approved lease.'
-            }
-          }
-          "publish=true" >> $env:GITHUB_OUTPUT
-
+  identity:
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@a246733b863f3c9e1f6ca7d442078693395eb1f6
+    with:
+      default_branch: main
+      version_policy: numeric-4
+      tag_manifest_policy: tag-authoritative
+      manifest_path: release/version.json
+      allow_manifest_release: true
+      skip_published_manifest: true
 
   quality:
-    needs: preflight
-    if: needs.preflight.outputs.publish == 'true'
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/reusable-dotnet-ci.yml@2156362d10210cc0199fae175e895a0aa57dd7d1
+    needs: identity
+    if: ${{ needs.identity.outputs.release_eligible == 'true' }}
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@a246733b863f3c9e1f6ca7d442078693395eb1f6
     with:
+      default_branch: main
+      source_commit: ${{ needs.identity.outputs.commit }}
       linux_runner: ${{ vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]' }}
+      pr_runner_policy: all-hosted
+      allow_release_runners: true
       dotnet_version: 10.0.x
-      test_project: tests/Heimdall.Tests/Heimdall.Tests.csproj
+      test_projects: '["tests/Heimdall.Tests/Heimdall.Tests.csproj"]'
+      linux_tests: true
+      windows_tests: false
+      coverage_required: true
+      coverage_os: linux
       coverage_include: '[Heimdall.Domain]*%2c[Heimdall.Application]*%2c[Heimdall.Infrastructure]*%2c[Heimdall.Dcs]*%2c[Heimdall.EliteDangerous]*%2c[Heimdall.Squadrons]*%2c[Heimdall.WarThunder]*%2c[Heimdall.Msfs2020]*%2c[Heimdall.FalconBms]*%2c[Heimdall.Rendering]*%2c[Heimdall.Packaging]*'
+      verify_format: true
       line_threshold: 80
       branch_threshold: 80
+      crap_ceiling: 50
+      retention_days: 30
+      artifact_prefix: heimdall-release-quality
 
   windows:
-    needs: preflight
-    if: needs.preflight.outputs.publish == 'true'
+    needs: identity
+    if: ${{ needs.identity.outputs.release_eligible == 'true' }}
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.identity.outputs.commit }}
+          persist-credentials: false
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
-      - name: Test exact runtime notice selection
+      - name: Test exact runtime notice selection and provider hook guards
         shell: pwsh
-        run: ./tests/installer/Test-RuntimePackNotices.ps1
+        run: ./tests/installer/Test-SharedReleaseModes.ps1
       - name: Build solution and run Windows tests
         shell: pwsh
         run: |
@@ -131,119 +80,108 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   inventory:
-    needs: preflight
-    if: needs.preflight.outputs.publish == 'true'
-    runs-on: ${{ fromJSON((github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]')) && '["ubuntu-latest"]' || vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]') }}
+    needs: identity
+    if: ${{ needs.identity.outputs.release_eligible == 'true' }}
+    runs-on: ${{ fromJSON(vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]') }}
+    timeout-minutes: 20
+    outputs:
+      use_notes_file: ${{ steps.notes.outputs.use_notes_file }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.identity.outputs.commit }}
+          persist-credentials: false
       - name: Prepare self-hosted Linux tools
         if: runner.os == 'Linux' && runner.environment == 'self-hosted'
         uses: ScottyMac52/shared-github-workflows/.github/actions/setup-linux-tools@2156362d10210cc0199fae175e895a0aa57dd7d1
+      - uses: actions/setup-python@v7
+        if: runner.environment != 'self-hosted'
+        with:
+          python-version: '3.12'
       - run: python3 scripts/check_csharp_layout.py
       - run: python3 scripts/check_documentation.py
       - run: python3 scripts/check_theme_resources.py
       - run: python3 scripts/check_common_migration.py --check
       - run: python3 -m unittest discover -s tests/migration -p 'test_*.py'
       - run: python3 -m unittest discover -s tests/ci -p 'test_*.py'
-
-  release:
-    needs: [preflight, quality, windows, inventory]
-    if: needs.preflight.outputs.publish == 'true'
-    runs-on: [self-hosted, Windows, X64]
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-      - name: Prepare self-hosted Windows tools
-        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File {0}
+      - name: Select HEIMDALL release notes for the verified version
+        id: notes
+        shell: python
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: ./scripts/Initialize-WindowsRunner.ps1
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 10.0.x
-      - name: Prepare release compiler for the runner service
-        shell: pwsh
-        run: ./scripts/Initialize-ReleaseCompiler.ps1
-      - name: Build and verify exact release artifacts
-        if: needs.preflight.outputs.publish == 'true'
-        shell: pwsh
-        run: ./scripts/Test-ApplicationRelease.ps1 -Version '${{ needs.preflight.outputs.value }}'
-      - uses: actions/upload-artifact@v7
-        if: needs.preflight.outputs.publish == 'true'
-        with:
-          name: HEIMDALL-${{ needs.preflight.outputs.tag }}-tested
-          path: release-assets/*
-          if-no-files-found: error
+          RELEASE_TAG: ${{ needs.identity.outputs.tag }}
+        run: |
+          import os
+          from pathlib import Path
+          notes = Path("release/RELEASE-NOTES.md").read_text(encoding="utf-8").splitlines()
+          matching = bool(notes) and notes[0].strip() == "# HEIMDALL " + os.environ["RELEASE_TAG"]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write("use_notes_file=" + str(matching).lower() + "\n")
+
+  gate:
+    needs: [identity, quality, windows, inventory]
+    if: ${{ always() && !cancelled() && needs.identity.outputs.release_eligible == 'true' }}
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-quality-gate.yml@a246733b863f3c9e1f6ca7d442078693395eb1f6
+    with:
+      required_stages: '["identity","quality","windows","inventory"]'
+      stage_results: ${{ toJSON(needs) }}
+
+  package:
+    needs: [identity, gate]
+    if: ${{ needs.identity.outputs.release_eligible == 'true' }}
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-windows.yml@a246733b863f3c9e1f6ca7d442078693395eb1f6
+    with:
+      default_branch: main
+      source_commit: ${{ needs.identity.outputs.commit }}
+      release_version: ${{ needs.identity.outputs.version }}
+      release_tag: ${{ needs.identity.outputs.tag }}
+      quality_result: ${{ needs.gate.result }}
+      version_policy: numeric-4
+      tag_manifest_policy: tag-authoritative
+      manifest_path: release/version.json
+      allow_manifest_release: true
+      windows_runner: ${{ vars.WINDOWS_RUNNER || '["self-hosted","Windows","X64"]' }}
+      allow_release_runners: true
+      package_profile: dotnet-inno
+      dotnet_version: 10.0.x
+      package_script: scripts/Build-SharedReleasePayload.ps1
+      acceptance_script: scripts/Test-SharedReleasePayload.ps1
+      acceptance_evidence_path: release-assets/TEST-EVIDENCE.json
+      project_name: HEIMDALL
+      installer_output_dir: release-assets
+      non_installer_paths: ${{ format('["release-assets/HEIMDALL_v{0}_win-x64.zip","release-assets/DISTRIBUTION-EVIDENCE.json"]', needs.identity.outputs.version) }}
+      checksum_manifest: release-assets/SHA256SUMS.txt
+      app_project: src/Heimdall.App/Heimdall.App.csproj
+      installer_script: installer/installer.iss
+      artifact_name: heimdall-tested-release
+      retention_days: 30
+      timeout_minutes: 60
+
   publish:
-    needs: [preflight, release]
-    if: needs.preflight.outputs.publish == 'true'
-    runs-on: ${{ fromJSON((github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]')) && '["ubuntu-latest"]' || vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]') }}
+    needs: [identity, gate, inventory, package]
+    if: ${{ needs.identity.outputs.release_eligible == 'true' }}
     permissions:
       contents: write
-    steps:
-      - uses: actions/checkout@v7
-      - name: Prepare self-hosted Linux tools
-        if: runner.os == 'Linux' && runner.environment == 'self-hosted'
-        uses: ScottyMac52/shared-github-workflows/.github/actions/setup-linux-tools@2156362d10210cc0199fae175e895a0aa57dd7d1
-        with:
-          github_cli: 'true'
-      - uses: actions/download-artifact@v8
-        with:
-          name: HEIMDALL-${{ needs.preflight.outputs.tag }}-tested
-          path: release-assets
-      - name: Verify or create exact release tag
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
-        run: |
-          set -euo pipefail
-          # Never change an existing tag; resolve annotated tags to their commit.
-          existing=$(git ls-remote --tags origin "refs/tags/$RELEASE_TAG" "refs/tags/$RELEASE_TAG^{}")
-          if [ -z "$existing" ]; then
-            git push origin "$GITHUB_SHA:refs/tags/$RELEASE_TAG"
-            existing=$(git ls-remote --tags origin "refs/tags/$RELEASE_TAG" "refs/tags/$RELEASE_TAG^{}")
-          fi
-          actual=$(printf '%s\n' "$existing" | awk 'END {print $1}')
-          if [ "$actual" != "$GITHUB_SHA" ]; then
-            echo "::error::Release tag does not identify the tested source commit."
-            exit 1
-          fi
-          # Reject existing releases, including drafts; do not interpret API errors as absence.
-          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' > "$RUNNER_TEMP/release-tags.txt"
-          if grep -Fxq "$RELEASE_TAG" "$RUNNER_TEMP/release-tags.txt"; then
-            echo "::error::Release already exists; refusing to replace historical assets."
-            exit 1
-          fi
-      - name: Publish tested artifacts
-        if: needs.preflight.outputs.use_notes_file == 'true'
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ needs.preflight.outputs.tag }}
-          name: HEIMDALL ${{ needs.preflight.outputs.tag }}
-          body_path: release/RELEASE-NOTES.md
-          files: release-assets/*
-          fail_on_unmatched_files: true
-          overwrite_files: false
-          draft: false
-          prerelease: false
-          make_latest: true
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-      - name: Publish tested artifacts (auto-generated notes)
-        if: needs.preflight.outputs.use_notes_file != 'true'
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ needs.preflight.outputs.tag }}
-          name: HEIMDALL ${{ needs.preflight.outputs.tag }}
-          generate_release_notes: true
-          files: release-assets/*
-          fail_on_unmatched_files: true
-          overwrite_files: false
-          draft: false
-          prerelease: false
-          make_latest: true
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-publish-artifacts.yml@a246733b863f3c9e1f6ca7d442078693395eb1f6
+    with:
+      default_branch: main
+      source_commit: ${{ needs.identity.outputs.commit }}
+      release_version: ${{ needs.identity.outputs.version }}
+      release_tag: ${{ needs.identity.outputs.tag }}
+      quality_result: ${{ needs.gate.result }}
+      package_result: ${{ needs.package.result }}
+      artifact_id: ${{ needs.package.outputs.artifact_id }}
+      artifact_digest: ${{ needs.package.outputs.artifact_digest }}
+      artifact_name: heimdall-tested-release
+      checksum_manifest: release-assets/SHA256SUMS.txt
+      project_name: HEIMDALL
+      installer_name: ${{ needs.package.outputs.installer_name }}
+      non_installer_assets: ${{ format('["HEIMDALL_v{0}_win-x64.zip","DISTRIBUTION-EVIDENCE.json","TEST-EVIDENCE.json"]', needs.identity.outputs.version) }}
+      release_name: ${{ format('HEIMDALL {0}', needs.identity.outputs.tag) }}
+      notes_path: ${{ needs.inventory.outputs.use_notes_file == 'true' && 'release/RELEASE-NOTES.md' || '' }}
+      generate_release_notes: ${{ needs.inventory.outputs.use_notes_file != 'true' }}
+      signing_mode: disabled
+      allow_owned_draft_resume: true
+      version_policy: numeric-4
+      tag_manifest_policy: tag-authoritative
+      manifest_path: release/version.json
+      allow_manifest_release: true
