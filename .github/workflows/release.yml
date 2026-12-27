@@ -155,7 +155,7 @@ jobs:
   package:
     needs: [identity, gate]
     if: ${{ needs.identity.outputs.release_eligible == 'true' }}
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-windows.yml@7df65fcb991f0b70945ce2f1f93a232fc8f81c4f
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-windows.yml@113940c9ee41e8fd19397d6779b858d0549e0ef0
     with:
       default_branch: main
       source_commit: ${{ needs.identity.outputs.commit }}

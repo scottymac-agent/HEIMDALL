@@ -369,7 +369,7 @@ jobs:
   shared-release-candidate:
     needs: [runner-plan, candidate-identity, dotnet, solution, test-reports]
     if: ${{ needs.candidate-identity.outputs.release_eligible == 'false' && needs.dotnet.result == 'success' && needs.solution.result == 'success' && needs.test-reports.result == 'success' }}
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-candidate.yml@7df65fcb991f0b70945ce2f1f93a232fc8f81c4f
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-candidate.yml@113940c9ee41e8fd19397d6779b858d0549e0ef0
     with:
       default_branch: main
       control_plane_runner: ${{ needs.runner-plan.outputs.control_runner }}
