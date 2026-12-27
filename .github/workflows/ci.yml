@@ -29,7 +29,7 @@ jobs:
       windows_runner: ${{ vars.WINDOWS_RUNNER || '["self-hosted","Windows","X64"]' }}
       os_matrix: both
       hosted_smoke: true
-      interactive_windows_runner: ${{ vars.INTERACTIVE_WINDOWS_RUNNER || '["self-hosted","Windows","X64","interactive"]' }}
+      interactive_windows_runner: ${{ vars.INTERACTIVE_WINDOWS_RUNNER }}
       pr_runner_policy: authorized-same-repo
       trusted_pr_actors: ${{ vars.TRUSTED_PR_ACTORS || '{"scottymac52":13948692,"spaz-heimdall-agent[bot]":369581430}' }}
       allow_release_runners: false

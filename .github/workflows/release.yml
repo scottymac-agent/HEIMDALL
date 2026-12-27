@@ -38,7 +38,7 @@ jobs:
       os_matrix: windows
       windows_runner: ${{ vars.WINDOWS_RUNNER || '["self-hosted","Windows","X64"]' }}
       hosted_smoke: true
-      interactive_windows_runner: ${{ vars.INTERACTIVE_WINDOWS_RUNNER || '["self-hosted","Windows","X64","interactive"]' }}
+      interactive_windows_runner: ${{ vars.INTERACTIVE_WINDOWS_RUNNER }}
       pr_runner_policy: all-hosted
       allow_release_runners: true
 
