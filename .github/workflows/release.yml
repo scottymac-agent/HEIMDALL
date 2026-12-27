@@ -99,7 +99,7 @@ jobs:
   quality:
     needs: preflight
     if: needs.preflight.outputs.publish == 'true'
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/reusable-dotnet-ci.yml@87f6b0699071b4b61e1538b0ac1678b810179328
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/reusable-dotnet-ci.yml@2156362d10210cc0199fae175e895a0aa57dd7d1
     with:
       linux_runner: ${{ vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]' }}
       dotnet_version: 10.0.x
