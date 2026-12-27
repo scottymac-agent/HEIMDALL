@@ -78,13 +78,19 @@ jobs:
     runs-on: ${{ fromJSON(needs.smoke-plan.outputs.smoke_runner) }}
     timeout-minutes: 30
     steps:
-      - name: Verify interactive Windows desktop before smoke
-        if: runner.environment == 'self-hosted'
-        uses: ScottyMac52/shared-github-workflows/.github/actions/verify-interactive-windows@98183c69cef2ae48475edf3f4203a2367e52bd25
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.identity.outputs.commit }}
           persist-credentials: false
+      - name: Prepare self-hosted Windows tools
+        if: runner.os == 'Windows' && runner.environment == 'self-hosted'
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File {0}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./scripts/Initialize-WindowsRunner.ps1
+      - name: Verify interactive Windows desktop before smoke
+        if: runner.environment == 'self-hosted'
+        uses: ScottyMac52/shared-github-workflows/.github/actions/verify-interactive-windows@98183c69cef2ae48475edf3f4203a2367e52bd25
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
