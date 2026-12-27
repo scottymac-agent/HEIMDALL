@@ -1,0 +1,43 @@
+name: Validate shared HEIMDALL CI pilot (manual only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Additive, non-publishing Phase 3A pilot. Existing CI and Release remain
+# authoritative until this has passed and production parity is reviewed.
+concurrency:
+  group: shared-ci-pilot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@36a50c8bf64648e455ffc2aed74e4141380ad1b1
+    with:
+      default_branch: main
+      source_commit: ${{ github.sha }}
+      linux_runner: '["ubuntu-latest"]'
+      windows_runner: '["windows-latest"]'
+      pr_runner_policy: all-hosted
+      allow_release_runners: false
+      dotnet_version: 10.0.x
+      test_projects: '["tests/Heimdall.Tests/Heimdall.Tests.csproj"]'
+      linux_tests: true
+      windows_tests: true
+      coverage_required: true
+      coverage_os: linux
+      coverage_include: '[Heimdall.Domain]*%2c[Heimdall.Application]*%2c[Heimdall.Infrastructure]*%2c[Heimdall.Dcs]*%2c[Heimdall.EliteDangerous]*%2c[Heimdall.Squadrons]*%2c[Heimdall.WarThunder]*%2c[Heimdall.Msfs2020]*%2c[Heimdall.Rendering]*%2c[Heimdall.Packaging]*'
+      line_threshold: 80
+      branch_threshold: 80
+      crap_ceiling: 50
+      verify_format: true
+      validation_script: scripts/check_csharp_layout.py
+      windows_validation_script: tests/installer/Test-RuntimePackNotices.ps1
+      # This hosted stage builds the WPF smoke application. Existing CI still
+      # runs the interactive WPF smoke and publishes its application artifacts.
+      presentation_project: tests/Heimdall.App.Smoke/Heimdall.App.Smoke.csproj
+      retention_days: 30
+      timeout_minutes: 30
+      artifact_prefix: heimdall-shared-ci-pilot
