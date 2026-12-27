@@ -7,18 +7,29 @@ concurrency:
   group: shared-release-candidate-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  identity:
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@0c534d42e7b85cf0b3f4d57307856a81b35ead73
+  runner-plan:
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-ci-plan.yml@faabab74e4b190eff070debdc37f35ece81c9d90
     with:
+      default_branch: main
+      linux_runner: ${{ vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]' }}
+      windows_runner: ${{ vars.WINDOWS_RUNNER || '["self-hosted","Windows","X64"]' }}
+      os_matrix: both
+      allow_release_runners: false
+  identity:
+    needs: runner-plan
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@faabab74e4b190eff070debdc37f35ece81c9d90
+    with:
+      control_plane_runner: ${{ needs.runner-plan.outputs.control_runner }}
       version_policy: numeric-4
       manifest_path: release/version.json
       allow_manifest_release: false
   quality:
-    needs: identity
+    needs: [runner-plan, identity]
     if: ${{ needs.identity.outputs.release_eligible == 'false' }}
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@0c534d42e7b85cf0b3f4d57307856a81b35ead73
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@faabab74e4b190eff070debdc37f35ece81c9d90
     with:
       default_branch: main
+      planning_runner: ${{ needs.runner-plan.outputs.control_runner }}
       source_commit: ${{ needs.identity.outputs.commit }}
       linux_runner: ${{ vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]' }}
       windows_runner: ${{ vars.WINDOWS_RUNNER || '["self-hosted","Windows","X64"]' }}
@@ -41,12 +52,13 @@ jobs:
       timeout_minutes: 60
       artifact_prefix: heimdall-candidate-quality
   candidate:
-    needs: [identity, quality]
+    needs: [runner-plan, identity, quality]
     if: ${{ needs.identity.outputs.release_eligible == 'false' && needs.quality.result == 'success' }}
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-candidate.yml@0c534d42e7b85cf0b3f4d57307856a81b35ead73
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-candidate.yml@faabab74e4b190eff070debdc37f35ece81c9d90
     with:
       default_branch: main
       source_commit: ${{ needs.identity.outputs.commit }}
+      control_plane_runner: ${{ needs.runner-plan.outputs.control_runner }}
       quality_result: ${{ needs.quality.result }}
       version_policy: numeric-4
       version_manifest: release/version.json
@@ -71,21 +83,26 @@ jobs:
       allow_release_runners: false
   verify:
     name: Verify canonical accepted HEIMDALL assets (no publication)
-    needs: [identity, candidate]
-    runs-on: ubuntu-latest
+    needs: [runner-plan, identity, candidate]
+    runs-on: ${{ fromJSON(needs.runner-plan.outputs.control_runner) }}
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: ${{ needs.candidate.outputs.artifact_id }}
-          path: candidate
+          path: ${{ runner.temp }}/heimdall-candidate-${{ github.run_id }}-${{ github.run_attempt }}
           digest-mismatch: error
+      - name: Prepare self-hosted Linux tools
+        if: runner.environment == 'self-hosted'
+        uses: ScottyMac52/shared-github-workflows/.github/actions/setup-linux-tools@6bbdf2bac9507f4b64005b23b884d62956e1b72d
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        if: runner.environment != 'self-hosted'
         with:
           python-version: '3.12'
       - name: Verify acceptance receipt and all payload checksums
         shell: python
         env:
+          CANDIDATE_ROOT: ${{ runner.temp }}/heimdall-candidate-${{ github.run_id }}-${{ github.run_attempt }}
           EXPECTED_VERSION: ${{ needs.identity.outputs.version }}
           EXPECTED_INSTALLER: ${{ needs.candidate.outputs.installer_name }}
           EXPECTED_COMMIT: ${{ needs.identity.outputs.commit }}
@@ -94,7 +111,7 @@ jobs:
           import json
           import os
           from pathlib import Path
-          root = Path("candidate")
+          root = Path(os.environ["CANDIDATE_ROOT"])
           version = os.environ["EXPECTED_VERSION"]
           commit = os.environ["EXPECTED_COMMIT"]
           installer = os.environ["EXPECTED_INSTALLER"]
