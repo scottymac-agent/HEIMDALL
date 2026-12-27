@@ -527,9 +527,14 @@ namespace Heimdall.FalconBms
             povHatIndex = 0;
             direction = 0;
             var key = canonicalKey.Trim().ToUpperInvariant();
-            if (!key.StartsWith("JOY_BTN_POV", StringComparison.Ordinal))
+            string rest;
+            if (key.StartsWith("JOY_BTN_POV", StringComparison.Ordinal))
+                rest = key["JOY_BTN_POV".Length..];
+            else if (key.StartsWith("JOY_POV", StringComparison.Ordinal))
+                rest = key["JOY_POV".Length..];
+            else
                 return false;
-            var rest = key["JOY_BTN_POV".Length..];
+
             var underscore = rest.IndexOf('_');
             if (underscore <= 0 || underscore >= rest.Length - 1)
                 return false;
