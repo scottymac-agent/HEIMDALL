@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 from publish_test_results import cell, read_metrics
 
 ASSEMBLIES = tuple("Heimdall." + name for name in
-                   ("Domain", "Application", "Infrastructure", "Dcs", "EliteDangerous", "Squadrons", "WarThunder", "Msfs2020", "Rendering", "Packaging"))
+                   ("Domain", "Application", "Infrastructure", "Dcs", "EliteDangerous", "Squadrons", "WarThunder", "Msfs2020", "FalconBms", "Rendering", "Packaging"))
 
 EXCLUDED_PRODUCTION_PROJECTS = {
     "Heimdall.App": "Windows-only WPF presentation executable verified via Windows build and Heimdall.App.Smoke.",

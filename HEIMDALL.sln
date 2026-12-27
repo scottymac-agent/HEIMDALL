@@ -29,6 +29,8 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Heimdall.WarThunder", "src\
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Heimdall.Msfs2020", "src\Heimdall.Msfs2020\Heimdall.Msfs2020.csproj", "{6073CBA8-2AC8-4402-8B44-936BE1568872}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Heimdall.FalconBms", "src\Heimdall.FalconBms\Heimdall.FalconBms.csproj", "{24B78959-FB1D-4C49-8CC2-65A6041CACB2}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -276,6 +278,24 @@ Global
 		{6073CBA8-2AC8-4402-8B44-936BE1568872}.Profile|x64.Build.0 = Profile|Any CPU
 		{6073CBA8-2AC8-4402-8B44-936BE1568872}.Profile|x86.ActiveCfg = Profile|Any CPU
 		{6073CBA8-2AC8-4402-8B44-936BE1568872}.Profile|x86.Build.0 = Profile|Any CPU
+		{24B78959-FB1D-4C49-8CC2-65A6041CACB2}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{24B78959-FB1D-4C49-8CC2-65A6041CACB2}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{24B78959-FB1D-4C49-8CC2-65A6041CACB2}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{24B78959-FB1D-4C49-8CC2-65A6041CACB2}.Debug|x64.Build.0 = Debug|Any CPU
+		{24B78959-FB1D-4C49-8CC2-65A6041CACB2}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{24B78959-FB1D-4C49-8CC2-65A6041CACB2}.Debug|x86.Build.0 = Debug|Any CPU
+		{24B78959-FB1D-4C49-8CC2-65A6041CACB2}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{24B78959-FB1D-4C49-8CC2-65A6041CACB2}.Release|Any CPU.Build.0 = Release|Any CPU
+		{24B78959-FB1D-4C49-8CC2-65A6041CACB2}.Release|x64.ActiveCfg = Release|Any CPU
+		{24B78959-FB1D-4C49-8CC2-65A6041CACB2}.Release|x64.Build.0 = Release|Any CPU
+		{24B78959-FB1D-4C49-8CC2-65A6041CACB2}.Release|x86.ActiveCfg = Release|Any CPU
+		{24B78959-FB1D-4C49-8CC2-65A6041CACB2}.Release|x86.Build.0 = Release|Any CPU
+		{24B78959-FB1D-4C49-8CC2-65A6041CACB2}.Profile|Any CPU.ActiveCfg = Profile|Any CPU
+		{24B78959-FB1D-4C49-8CC2-65A6041CACB2}.Profile|Any CPU.Build.0 = Profile|Any CPU
+		{24B78959-FB1D-4C49-8CC2-65A6041CACB2}.Profile|x64.ActiveCfg = Profile|Any CPU
+		{24B78959-FB1D-4C49-8CC2-65A6041CACB2}.Profile|x64.Build.0 = Profile|Any CPU
+		{24B78959-FB1D-4C49-8CC2-65A6041CACB2}.Profile|x86.ActiveCfg = Profile|Any CPU
+		{24B78959-FB1D-4C49-8CC2-65A6041CACB2}.Profile|x86.Build.0 = Profile|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
