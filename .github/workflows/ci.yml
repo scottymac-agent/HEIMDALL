@@ -155,20 +155,28 @@ jobs:
     runs-on: ${{ fromJSON(needs.runner-plan.outputs.smoke_runner) }}
     timeout-minutes: 15
     steps:
-      - name: Verify interactive Windows desktop before smoke
-        if: runner.environment == 'self-hosted'
-        uses: ScottyMac52/shared-github-workflows/.github/actions/verify-interactive-windows@98183c69cef2ae48475edf3f4203a2367e52bd25
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Prepare self-hosted Windows tools
+        if: runner.os == 'Windows' && runner.environment == 'self-hosted'
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File {0}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./scripts/Initialize-WindowsRunner.ps1
+      - name: Verify interactive Windows desktop before smoke
+        if: runner.environment == 'self-hosted'
+        uses: ScottyMac52/shared-github-workflows/.github/actions/verify-interactive-windows@98183c69cef2ae48475edf3f4203a2367e52bd25
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
       - name: Build WPF smoke application
+        shell: pwsh
         run: dotnet build tests/Heimdall.App.Smoke/Heimdall.App.Smoke.csproj --configuration Release
       - name: Open WPF previews and complete both interactive training scenarios
+        shell: pwsh
         timeout-minutes: 6
         env:
           HEIMDALL_SMOKE_RESULTS: ${{ runner.temp }}/wpf-smoke-results
@@ -319,19 +327,26 @@ jobs:
         uses: ScottyMac52/shared-github-workflows/.github/actions/portable-python@647db7df901f701d205603a6adc68ea42f069a7d
         with:
           version: '3.12.10'
-      - name: Test exporter behavior and all twelve pinned SVGs
+      - name: Test exporter behavior and all twelve pinned SVGs (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: node --test --experimental-test-coverage --test-coverage-include="scripts/asset-authoring/*.mjs" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=asset-authoring-coverage.info tests/asset-authoring/*.test.mjs
+      - name: Test exporter behavior and all twelve pinned SVGs (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
         run: node --test --experimental-test-coverage --test-coverage-include="scripts/asset-authoring/*.mjs" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=asset-authoring-coverage.info tests/asset-authoring/*.test.mjs
       - name: Enforce independent exporter module 80/80 coverage (Linux)
         if: runner.os == 'Linux'
+        shell: bash
         run: python3 scripts/check_asset_coverage.py asset-authoring-coverage.info
       - name: Enforce independent exporter module 80/80 coverage (Windows)
         if: runner.os == 'Windows'
-        shell: pwsh
+        shell: cmd
         env:
           ASSET_PYTHON: ${{ steps.asset-python.outputs.python_path }}
         run: |
-          & $env:ASSET_PYTHON scripts/check_asset_coverage.py asset-authoring-coverage.info
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "%ASSET_PYTHON%" scripts/check_asset_coverage.py asset-authoring-coverage.info
+          exit /b %ERRORLEVEL%
       - uses: actions/upload-artifact@v7
         with:
           name: asset-authoring-coverage-${{ matrix.os }}
