@@ -567,7 +567,17 @@ namespace Heimdall.App.Games
                     var destination = Path.Combine(dialog.FolderName, Path.GetFileName(relativePath));
                     File.WriteAllText(destination, content);
                 }
-                _statusText.Text = $"Exported {plan.Files.Count} file(s) to {dialog.FolderName}.";
+                var binaryCount = 0;
+                if (_context.Backend is IGenericBinaryExportProvider binaryProvider)
+                {
+                    foreach (var (relativePath, bytes) in binaryProvider.ExportBinaryFiles(_context.Session.Snapshot.Profile))
+                    {
+                        var destination = Path.Combine(dialog.FolderName, Path.GetFileName(relativePath));
+                        File.WriteAllBytes(destination, bytes);
+                        binaryCount++;
+                    }
+                }
+                _statusText.Text = $"Exported {plan.Files.Count + binaryCount} file(s) to {dialog.FolderName}.";
             }
             catch (Exception error) { _statusText.Text = "Export failed: " + error.Message; }
         }

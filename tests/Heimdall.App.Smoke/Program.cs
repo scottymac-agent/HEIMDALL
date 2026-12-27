@@ -68,6 +68,7 @@ namespace Heimdall.App.Smoke
                 "device-add" => VerifyDeviceAdd,
                 "callout-labels" => AssignmentsLabelSmoke.Verify,
                 "msfs2020" => Msfs2020WorkspaceSmoke.Verify,
+                "falconbms" => FalconBmsWorkspaceSmoke.Verify,
                 _ => throw new ArgumentException("Unknown smoke group: " + group, nameof(group))
             };
             // Every group owns the shared themed host; startup creates it after logging, as the single-process Main did.

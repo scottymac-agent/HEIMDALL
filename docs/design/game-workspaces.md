@@ -1,6 +1,6 @@
 # Game selection and game workspaces
 
-The opening screen offers **DCS World**, **Elite Dangerous**, **Star Wars: Squadrons**, **War Thunder**, and **Microsoft Flight Simulator 2020** cards, plus
+The opening screen offers **DCS World**, **Elite Dangerous**, **Star Wars: Squadrons**, **War Thunder**, **Microsoft Flight Simulator 2020**, and **Falcon BMS** cards, plus
 **Continue** for the last explicitly selected game/profile. The same theme and
 per-surface background settings apply throughout. No game or controller is
 selected by guessing an installed folder or a device name.
@@ -504,3 +504,12 @@ and axis tuning rather than offering Primary/Secondary or button press/hold mode
 Keyboard bindings count toward the same two button slots; there is no third slot
 per controller. Import, save/reopen, and export retain each slot's device identity,
 button combinations and supported mode independently.
+
+## Falcon BMS (4.38+)
+
+Falcon BMS is hosted in the shared `GenericGameWorkspaceWindow` via `FalconBmsSimulatorModule` and `Heimdall.FalconBms`:
+
+- **Companion-File Import:** Selecting a `.key` file (such as `BMS - Auto.key` or `BMS - Auto-F15ABCD.key`) via **Import…** or **Import Folder…** automatically bundles sibling `DeviceSorting.txt`, `Falcon BMS User.cfg`, and `axismapping.dat` from the same `User\Config\` directory.
+- **Controllers & Physical Linking:** Every device in `DeviceSorting.txt` is projected with its DirectInput PIDVID product GUID, USB VID/PID, and exact device rank (`bms:0`, `bms:1`, …) for automatic physical controller detection, hardware linking, and draw.io controller diagrams.
+- **Buttons, POV Hats, Pinky Shift & 30 Axes:** Parses and losslessly edits DirectX button bindings (`-2`, regular and Pinky-shifted via `g_nButtonsPerDevice` / `g_nHotasPinkyShiftMagnitude`), 8-way POV hat bindings (`-3`), and all 30 binary `axismapping.dat` axis slots (`JOY_X` through `JOY_SLIDER2`).
+- **Export:** Emits the updated `.key` file, `DeviceSorting.txt`, and 504-byte `axismapping.dat` into the chosen export folder without modifying live BMS files automatically.

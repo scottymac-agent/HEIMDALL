@@ -251,6 +251,16 @@ namespace Heimdall.Tests
                 var withRoll = backend.CreateRebindEdit("falcon-bms:axis:AXIS_ROLL", "Primary", ["JOY_X"], BindingMode.Press, "bms:1").Apply(profile);
                 Assert.Contains(withRoll.Devices[1].Axes, a => a.CommandId == "falcon-bms:axis:AXIS_ROLL" && a.SourceAxis == "JOY_X");
 
+                // ExportBinaryFiles emits updated 504-byte axismapping.dat
+                var binaryExport = backend.ExportBinaryFiles(withRoll);
+                Assert.True(binaryExport.TryGetValue("axismapping.dat", out var exportedAxisBytes));
+                Assert.Equal(FalconBmsAxisMapping.ExpectedByteLength, exportedAxisBytes.Length);
+                Assert.Contains(FalconBmsAxisMapping.Parse(exportedAxisBytes), a => a.AxisId == "AXIS_ROLL" && a.DeviceIndex == 1 && a.CanonicalAxis == "JOY_X");
+
+                // Profile without axismapping.dat exports empty binary map
+                var noAxisProfile = backend.Import("f16", new Dictionary<string, string>(StringComparer.Ordinal) { ["BMS - Auto.key"] = SampleKey });
+                Assert.Empty(backend.ExportBinaryFiles(noAxisProfile));
+
                 // Clear Roll axis
                 var clearedRoll = backend.CreateClearEdit("falcon-bms:axis:AXIS_ROLL", "Primary", "bms:1").Apply(withRoll);
                 Assert.DoesNotContain(clearedRoll.Devices[1].Axes, a => a.CommandId == "falcon-bms:axis:AXIS_ROLL");

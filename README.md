@@ -31,9 +31,9 @@ See the [Free/Premium contract and activation guide](docs/design/free-edition.md
 
 ## Game and simulator selection
 
-Choose **DCS World**, **Elite Dangerous**, **Star Wars: Squadrons**, **War Thunder**, or **Microsoft Flight Simulator 2020** on the opening cards, or continue the
+Choose **DCS World**, **Elite Dangerous**, **Star Wars: Squadrons**, **War Thunder**, **Microsoft Flight Simulator 2020**, or **Falcon BMS** on the opening cards, or continue the
 last saved profile. Compact workspace selectors support guarded game/profile
-switching. All five workspaces share the tabbed **Controllers** and **Assignments & Testing** layout, interactive controller drawings, and DCS-style live input testing. See the [game workspace guide](docs/design/game-workspaces.md)
+switching. All six workspaces share the tabbed **Controllers** and **Assignments & Testing** layout, interactive controller drawings, and DCS-style live input testing. See the [game workspace guide](docs/design/game-workspaces.md)
 for supported operations, edition boundaries and manual in-game acceptance.
 
 Star Wars: Squadrons is available from the game selection screen for Premium/Owner users.
@@ -79,7 +79,7 @@ The run summary lists the highest 20 method CRAP scores and the number at or abo
 30. CRAP combines Coverlet's IL-derived method complexity with method line
 coverage: `complexity² × (1 − coverage fraction)³ + complexity`. These scores
 include compiler-generated methods. The separate consumer quality gate enforces
-CRAP ≤ 50 for methods in the ten measured production assemblies. The independent **80% line / 80% branch gates for every included
+CRAP ≤ 50 for methods in the eleven measured production assemblies. The independent **80% line / 80% branch gates for every included
 assembly** remain enforced by the shared workflow. Linux and Windows test counts
 are displayed as separate runs, rather than counting the same tests twice.
 

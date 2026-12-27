@@ -8,7 +8,7 @@ using Heimdall.Domain.MultiSim;
 namespace Heimdall.FalconBms
 {
     /// <summary>Native Falcon BMS 4.38+ profile backend preserving <c>.key</c> and <c>DeviceSorting.txt</c> files losslessly.</summary>
-    public sealed class FalconBmsProfileBackend : SimProfileBackendBase, IGenericBindingEditor, IGenericFolderImporter, IGenericCompanionSourceLoader, ISimDeviceReferenceMatcher
+    public sealed class FalconBmsProfileBackend : SimProfileBackendBase, IGenericBindingEditor, IGenericFolderImporter, IGenericCompanionSourceLoader, IGenericBinaryExportProvider, ISimDeviceReferenceMatcher
     {
         private const string EvidenceKey = "falcon-bms.v1";
         private static readonly string[] Slots = ["Primary", "Shifted"];
@@ -137,6 +137,19 @@ namespace Heimdall.FalconBms
             {
                 return new(new Dictionary<string, string>(StringComparer.Ordinal), [new("BMS_EXPORT_INVALID", error.Message, true)]);
             }
+        }
+
+        /// <inheritdoc/>
+        public IReadOnlyDictionary<string, byte[]> ExportBinaryFiles(ProfileDocument profile)
+        {
+            var evidence = ReadEvidence(profile);
+            var axisBytes = DecodeAxisBytes(evidence.AxisMappingBase64);
+            if (axisBytes.Length == 0)
+                return new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            return new Dictionary<string, byte[]>(StringComparer.Ordinal)
+            {
+                ["axismapping.dat"] = axisBytes
+            };
         }
 
         /// <inheritdoc/>
