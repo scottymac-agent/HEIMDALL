@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   runner-plan:
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-ci-plan.yml@581d247fb56ae8ee582784c6430ba43eb41ea72d
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-ci-plan.yml@a945df9d58ca4ceadc80a4bce766f3628f624fde
     with:
       default_branch: main
       linux_runner: ${{ vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]' }}
@@ -35,7 +35,7 @@ jobs:
   dotnet:
     needs: csharp-layout
     # Provider-owned Linux quality; existing test-reports still consumes the coverage alias.
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@581d247fb56ae8ee582784c6430ba43eb41ea72d
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@a945df9d58ca4ceadc80a4bce766f3628f624fde
     with:
       source_commit: ${{ github.sha }}
       default_branch: main
@@ -314,7 +314,7 @@ jobs:
 
   candidate-identity:
     needs: test-reports
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@581d247fb56ae8ee582784c6430ba43eb41ea72d
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@a945df9d58ca4ceadc80a4bce766f3628f624fde
     with:
       default_branch: main
       version_policy: numeric-4
@@ -323,7 +323,7 @@ jobs:
   shared-release-candidate:
     needs: [candidate-identity, dotnet, solution, test-reports]
     if: ${{ needs.candidate-identity.outputs.release_eligible == 'false' && needs.dotnet.result == 'success' && needs.solution.result == 'success' && needs.test-reports.result == 'success' }}
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-candidate.yml@581d247fb56ae8ee582784c6430ba43eb41ea72d
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-candidate.yml@a945df9d58ca4ceadc80a4bce766f3628f624fde
     with:
       default_branch: main
       source_commit: ${{ needs.candidate-identity.outputs.commit }}
