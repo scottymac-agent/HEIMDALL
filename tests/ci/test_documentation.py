@@ -83,6 +83,32 @@ class DocumentationTests(unittest.TestCase):
         self.assertNotIn("      - .github/workflows/release.yml", workflow)
         self.assertIn("      - release/RELEASE-NOTES.md", workflow)
 
+    def test_windows_asset_authoring_does_not_use_implicit_powershell(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        asset = workflow.split("\n  asset-authoring:\n", 1)[1].split("\n  candidate-identity:\n", 1)[0]
+        for name in (
+            "Test exporter behavior and all twelve pinned SVGs (Windows)",
+            "Enforce independent exporter module 80/80 coverage (Windows)",
+        ):
+            with self.subTest(step=name):
+                self.assertIn(f"      - name: {name}\n        if: runner.os == 'Windows'\n        shell: cmd", asset)
+        self.assertIn("steps.asset-python.outputs.python_path", asset)
+
+    def test_interactive_smoke_prepares_windows_tools_before_desktop_guard(self):
+        root = Path(__file__).resolve().parents[2] / ".github/workflows"
+        for workflow_name, job, following_job in (
+            ("ci.yml", "windows-ui-smoke", "csharp-layout"),
+            ("release.yml", "windows", "inventory"),
+        ):
+            with self.subTest(workflow=workflow_name):
+                workflow = (root / workflow_name).read_text(encoding="utf-8")
+                smoke = workflow.split(f"\n  {job}:\n", 1)[1].split(f"\n  {following_job}:\n", 1)[0]
+                bootstrap = smoke.index("run: ./scripts/Initialize-WindowsRunner.ps1")
+                guard = smoke.index("Verify interactive Windows desktop before smoke")
+                build = smoke.index("actions/setup-dotnet@")
+                self.assertLess(bootstrap, guard)
+                self.assertLess(guard, build)
+
     def test_publication_uses_verified_tag_and_built_in_token(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text(encoding="utf-8")
         self.assertEqual(1, workflow.splitlines().count("  publish:"))
