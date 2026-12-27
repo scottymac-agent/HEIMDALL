@@ -22,15 +22,29 @@ concurrency:
 
 jobs:
   dotnet:
-    # Provider PR #3: collect Cobertura/OpenCover and TRX with the existing 80/80 gates.
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/reusable-dotnet-ci.yml@87f6b0699071b4b61e1538b0ac1678b810179328
+    # Provider-owned Linux quality; existing test-reports still consumes the coverage alias.
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@9934af4fe0ab4d52386c95b6ca100cc208fac4c4
     with:
+      source_commit: ${{ github.sha }}
+      default_branch: main
       linux_runner: ${{ vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]' }}
+      pr_runner_policy: all-hosted
+      allow_release_runners: false
       dotnet_version: 10.0.x
-      test_project: tests/Heimdall.Tests/Heimdall.Tests.csproj
+      test_projects: '["tests/Heimdall.Tests/Heimdall.Tests.csproj"]'
+      linux_tests: true
+      windows_tests: false
+      coverage_required: true
+      coverage_os: linux
       coverage_include: '[Heimdall.Domain]*%2c[Heimdall.Application]*%2c[Heimdall.Infrastructure]*%2c[Heimdall.Dcs]*%2c[Heimdall.EliteDangerous]*%2c[Heimdall.Squadrons]*%2c[Heimdall.WarThunder]*%2c[Heimdall.Msfs2020]*%2c[Heimdall.Rendering]*%2c[Heimdall.Packaging]*'
+      verify_format: true
       line_threshold: 80
       branch_threshold: 80
+      crap_ceiling: 50
+      retention_days: 30
+      timeout_minutes: 60
+      artifact_prefix: heimdall-ci
+      publish_legacy_coverage_artifact: true
 
   solution:
     timeout-minutes: 30
