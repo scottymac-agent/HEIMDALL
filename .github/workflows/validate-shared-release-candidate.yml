@@ -8,7 +8,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   identity:
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@0c534d42e7b85cf0b3f4d57307856a81b35ead73
     with:
       version_policy: numeric-4
       manifest_path: release/version.json
@@ -16,7 +16,7 @@ jobs:
   quality:
     needs: identity
     if: ${{ needs.identity.outputs.release_eligible == 'false' }}
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@0c534d42e7b85cf0b3f4d57307856a81b35ead73
     with:
       default_branch: main
       source_commit: ${{ needs.identity.outputs.commit }}
@@ -43,7 +43,7 @@ jobs:
   candidate:
     needs: [identity, quality]
     if: ${{ needs.identity.outputs.release_eligible == 'false' && needs.quality.result == 'success' }}
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-candidate.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-candidate.yml@0c534d42e7b85cf0b3f4d57307856a81b35ead73
     with:
       default_branch: main
       source_commit: ${{ needs.identity.outputs.commit }}
