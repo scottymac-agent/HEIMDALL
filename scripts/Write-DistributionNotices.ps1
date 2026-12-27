@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$Publish,
-    [string]$Assets = 'src/Heimdall.App/obj/project.assets.json'
+    [string]$Assets = 'src/Heimdall.App/obj/project.assets.json',
+    [string]$SourceCommit = $env:GITHUB_SHA
 )
 $ErrorActionPreference = 'Stop'
 $notices = Join-Path $Publish 'notices'
@@ -71,7 +72,7 @@ if ($inventory.Count -eq 0) { throw 'Resolved application dependency inventory i
 $inventory | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $notices 'dependencies.json') -Encoding utf8NoBOM
 & (Join-Path $PSScriptRoot 'Write-RuntimePackNotices.ps1') -ResolvedAssets $resolved -Notices $notices
 @{
-    sdk=(dotnet --version); sourceCommit=$env:GITHUB_SHA
+    sdk=(dotnet --version); sourceCommit=$SourceCommit
     runtimeNoticeScope='Exact resolved Microsoft.NETCore.App and Microsoft.WindowsDesktop.App win-x64 runtime packs; see runtime-packs.json'
     unresolvedDecisions='https://github.com/ScottyMac52/DCS-IPIA/issues/183'
 } | ConvertTo-Json | Set-Content (Join-Path $notices 'build-notices.json') -Encoding utf8NoBOM

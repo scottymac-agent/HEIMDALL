@@ -5,6 +5,10 @@
   #define PublishDir "..\publish"
 #endif
 
+#ifndef SetupBaseFilename
+  #define SetupBaseFilename "setup"
+#endif
+
 #define AppName "HEIMDALL"
 #define AppPublisher "Vyper Industries"
 #define AppExeName "Heimdall.exe"
@@ -18,7 +22,7 @@ DefaultDirName={autopf}\HEIMDALL
 UsePreviousAppDir=yes
 DefaultGroupName={#AppName}
 OutputDir=output
-OutputBaseFilename=setup
+OutputBaseFilename={#SetupBaseFilename}
 Compression=lzma2
 SolidCompression=yes
 PrivilegesRequired=lowest

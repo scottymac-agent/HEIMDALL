@@ -23,5 +23,8 @@ if (-not (Test-Path -LiteralPath $compiler)) {
         throw "Portable Inno Setup installation failed: $($process.ExitCode)"
     }
 }
-"INNO_SETUP_COMPILER=$compiler" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+$env:INNO_SETUP_COMPILER = $compiler
+if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_ENV)) {
+    "INNO_SETUP_COMPILER=$compiler" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+}
 Write-Output "Release compiler: $compiler"

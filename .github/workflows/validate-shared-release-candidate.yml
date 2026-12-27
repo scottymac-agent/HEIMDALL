@@ -1,0 +1,108 @@
+name: Validate shared HEIMDALL release candidate (manual only)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: shared-release-candidate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  identity:
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@2156362d10210cc0199fae175e895a0aa57dd7d1
+    with:
+      version_policy: numeric-4
+      manifest_path: release/version.json
+      allow_manifest_release: false
+  quality:
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@2156362d10210cc0199fae175e895a0aa57dd7d1
+    with:
+      default_branch: main
+      source_commit: ${{ github.sha }}
+      linux_runner: '["ubuntu-latest"]'
+      windows_runner: '["windows-latest"]'
+      pr_runner_policy: all-hosted
+      allow_release_runners: false
+      dotnet_version: 10.0.x
+      test_projects: '["tests/Heimdall.Tests/Heimdall.Tests.csproj"]'
+      linux_tests: true
+      windows_tests: true
+      coverage_required: true
+      coverage_os: linux
+      coverage_include: '[Heimdall.Domain]*%2c[Heimdall.Application]*%2c[Heimdall.Infrastructure]*%2c[Heimdall.Dcs]*%2c[Heimdall.EliteDangerous]*%2c[Heimdall.Squadrons]*%2c[Heimdall.WarThunder]*%2c[Heimdall.Msfs2020]*%2c[Heimdall.Rendering]*%2c[Heimdall.Packaging]*'
+      line_threshold: 80
+      branch_threshold: 80
+      crap_ceiling: 50
+      verify_format: true
+      validation_script: scripts/check_csharp_layout.py
+      windows_validation_script: tests/installer/Test-SharedReleaseModes.ps1
+      retention_days: 7
+      timeout_minutes: 60
+      artifact_prefix: heimdall-candidate-quality
+  candidate:
+    needs: [identity, quality]
+    if: ${{ needs.identity.outputs.release_eligible == 'false' && needs.quality.result == 'success' }}
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-candidate.yml@2156362d10210cc0199fae175e895a0aa57dd7d1
+    with:
+      default_branch: main
+      source_commit: ${{ needs.identity.outputs.commit }}
+      quality_result: ${{ needs.quality.result }}
+      version_policy: numeric-4
+      version_manifest: release/version.json
+      package_profile: dotnet-inno
+      package_script: scripts/Build-SharedReleasePayload.ps1
+      acceptance_script: scripts/Test-SharedReleasePayload.ps1
+      acceptance_evidence_path: release-assets/TEST-EVIDENCE.json
+      project_name: HEIMDALL
+      installer_output_dir: release-assets
+      non_installer_paths: ${{ format('["release-assets/HEIMDALL_v{0}_win-x64.zip","release-assets/DISTRIBUTION-EVIDENCE.json"]', needs.identity.outputs.version) }}
+      checksum_manifest: release-assets/SHA256SUMS.txt
+      app_project: src/Heimdall.App/Heimdall.App.csproj
+      installer_script: installer/installer.iss
+      artifact_name: heimdall-shared-candidate
+      retention_days: 7
+      timeout_minutes: 60
+      allow_release_runners: false
+  verify:
+    name: Verify canonical accepted HEIMDALL assets (no publication)
+    needs: [identity, candidate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.candidate.outputs.artifact_id }}
+          path: candidate
+          digest-mismatch: error
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Verify acceptance receipt and all payload checksums
+        shell: python
+        env:
+          EXPECTED_VERSION: ${{ needs.identity.outputs.version }}
+          EXPECTED_INSTALLER: ${{ needs.candidate.outputs.installer_name }}
+          EXPECTED_COMMIT: ${{ needs.identity.outputs.commit }}
+        run: |
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          root = Path("candidate")
+          version = os.environ["EXPECTED_VERSION"]
+          commit = os.environ["EXPECTED_COMMIT"]
+          installer = os.environ["EXPECTED_INSTALLER"]
+          assert installer == f"heimdall_setup_{version}.exe"
+          metadata = json.loads((root / "release-metadata.json").read_text(encoding="utf-8"))
+          receipt = json.loads((root / "TEST-EVIDENCE.json").read_text(encoding="utf-8"))
+          distribution = json.loads((root / "DISTRIBUTION-EVIDENCE.json").read_text(encoding="utf-8"))
+          assert metadata["state"] == "accepted" and metadata["installer"] == installer
+          assert metadata["commit"] == receipt["sourceCommit"] == distribution["sourceCommit"] == commit
+          assert metadata["version"] == receipt["version"] == distribution["version"] == version
+          assert receipt["checks"] and "installed payload hashes" in receipt["checks"]
+          checksums = dict((name, digest) for digest, name in
+                           (line.split("  ", 1) for line in (root / "SHA256SUMS.txt").read_text().splitlines()))
+          assert set(checksums) == {installer, f"HEIMDALL_v{version}_win-x64.zip",
+                                    "DISTRIBUTION-EVIDENCE.json", "TEST-EVIDENCE.json"}
+          for name, digest in checksums.items():
+              with (root / name).open("rb") as file:
+                  assert hashlib.file_digest(file, "sha256").hexdigest() == digest, name
