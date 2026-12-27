@@ -22,24 +22,28 @@ concurrency:
 
 jobs:
   runner-plan:
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-ci-plan.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-ci-plan.yml@0c534d42e7b85cf0b3f4d57307856a81b35ead73
     with:
       default_branch: main
       linux_runner: ${{ vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]' }}
       windows_runner: ${{ vars.WINDOWS_RUNNER || '["self-hosted","Windows","X64"]' }}
       os_matrix: both
-      pr_runner_policy: all-hosted
+      hosted_smoke: true
+      interactive_windows_runner: ${{ vars.INTERACTIVE_WINDOWS_RUNNER || '["self-hosted","Windows","X64","interactive"]' }}
+      pr_runner_policy: authorized-same-repo
+      trusted_pr_actors: ${{ vars.TRUSTED_PR_ACTORS || '{"scottymac52":13948692,"spaz-heimdall-agent[bot]":369581430}' }}
       allow_release_runners: false
 
   dotnet:
     needs: csharp-layout
     # Provider-owned Linux quality; existing test-reports still consumes the coverage alias.
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@0c534d42e7b85cf0b3f4d57307856a81b35ead73
     with:
       source_commit: ${{ github.sha }}
       default_branch: main
       linux_runner: ${{ vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]' }}
-      pr_runner_policy: all-hosted
+      pr_runner_policy: authorized-same-repo
+      trusted_pr_actors: ${{ vars.TRUSTED_PR_ACTORS || '{"scottymac52":13948692,"spaz-heimdall-agent[bot]":369581430}' }}
       allow_release_runners: false
       dotnet_version: 10.0.x
       test_projects: '["tests/Heimdall.Tests/Heimdall.Tests.csproj"]'
@@ -60,7 +64,7 @@ jobs:
   solution:
     needs: [runner-plan, dotnet]
     timeout-minutes: 30
-    # Trust decisions come from the shared plan; all PRs are hosted.
+    # Shared plan authorizes only explicitly listed same-repo humans/bots; forks stay hosted.
     runs-on: ${{ fromJSON(needs.runner-plan.outputs.matrix).include[1].runner }}
     steps:
       - uses: actions/checkout@v7
@@ -146,15 +150,22 @@ jobs:
           if-no-files-found: warn
 
   windows-ui-smoke:
-    needs: asset-authoring
-    # WPF focus/rendering checks need a desktop-capable hosted runner.
-    runs-on: windows-latest
+    needs: [runner-plan, asset-authoring]
+    # Trusted PR/main uses the dedicated interactive VM; untrusted PRs use hosted.
+    runs-on: ${{ fromJSON(needs.runner-plan.outputs.smoke_runner) }}
     timeout-minutes: 15
     steps:
+      - name: Verify interactive Windows desktop before smoke
+        if: runner.environment == 'self-hosted'
+        uses: ScottyMac52/shared-github-workflows/.github/actions/verify-interactive-windows@98183c69cef2ae48475edf3f4203a2367e52bd25
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
       - name: Build WPF smoke application
         run: dotnet build tests/Heimdall.App.Smoke/Heimdall.App.Smoke.csproj --configuration Release
       - name: Open WPF previews and complete both interactive training scenarios
@@ -248,7 +259,7 @@ jobs:
             echo ''
             echo "Linux build/test/80% line and branch gates: **$DOTNET_RESULT**"
             echo "Windows VM solution/tests: **$WINDOWS_RESULT**"
-            echo "Hosted Windows WPF smoke: **$WPF_RESULT**"
+            echo "Interactive Windows WPF smoke: **$WPF_RESULT**"
             echo ''
             if [ -f TestResults/report/SummaryGithub.md ]; then
               cat TestResults/report/SummaryGithub.md
@@ -312,7 +323,7 @@ jobs:
 
   candidate-identity:
     needs: test-reports
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@0c534d42e7b85cf0b3f4d57307856a81b35ead73
     with:
       default_branch: main
       version_policy: numeric-4
@@ -321,7 +332,7 @@ jobs:
   shared-release-candidate:
     needs: [candidate-identity, dotnet, solution, test-reports]
     if: ${{ needs.candidate-identity.outputs.release_eligible == 'false' && needs.dotnet.result == 'success' && needs.solution.result == 'success' && needs.test-reports.result == 'success' }}
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-candidate.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-candidate.yml@0c534d42e7b85cf0b3f4d57307856a81b35ead73
     with:
       default_branch: main
       source_commit: ${{ needs.candidate-identity.outputs.commit }}
@@ -329,6 +340,8 @@ jobs:
       version_policy: numeric-4
       version_manifest: release/version.json
       windows_runner: ${{ vars.WINDOWS_RUNNER || '["self-hosted","Windows","X64"]' }}
+      pr_runner_policy: authorized-same-repo
+      trusted_pr_actors: ${{ vars.TRUSTED_PR_ACTORS || '{"scottymac52":13948692,"spaz-heimdall-agent[bot]":369581430}' }}
       allow_trusted_candidate_runners: true
       package_profile: dotnet-inno
       dotnet_version: 10.0.x
