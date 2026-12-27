@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   quality:
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@36a50c8bf64648e455ffc2aed74e4141380ad1b1
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@2156362d10210cc0199fae175e895a0aa57dd7d1
     with:
       default_branch: main
       source_commit: ${{ github.sha }}
