@@ -23,7 +23,7 @@ concurrency:
 jobs:
   dotnet:
     # Provider-owned Linux quality; existing test-reports still consumes the coverage alias.
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@9934af4fe0ab4d52386c95b6ca100cc208fac4c4
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@e75cfdfd117b467bf7c099ff24b6b3300f208b3e
     with:
       source_commit: ${{ github.sha }}
       default_branch: main
