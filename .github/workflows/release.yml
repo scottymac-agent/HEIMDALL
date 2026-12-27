@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   identity:
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@a246733b863f3c9e1f6ca7d442078693395eb1f6
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
     with:
       default_branch: main
       version_policy: numeric-4
@@ -30,19 +30,22 @@ jobs:
       skip_published_manifest: true
 
   quality:
-    needs: identity
+    needs: [identity, inventory]
     if: ${{ needs.identity.outputs.release_eligible == 'true' }}
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@a246733b863f3c9e1f6ca7d442078693395eb1f6
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
     with:
       default_branch: main
       source_commit: ${{ needs.identity.outputs.commit }}
       linux_runner: ${{ vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]' }}
+      windows_runner: ${{ vars.WINDOWS_RUNNER || '["self-hosted","Windows","X64"]' }}
       pr_runner_policy: all-hosted
       allow_release_runners: true
       dotnet_version: 10.0.x
       test_projects: '["tests/Heimdall.Tests/Heimdall.Tests.csproj"]'
       linux_tests: true
-      windows_tests: false
+      windows_tests: true
+      windows_build_projects: '["HEIMDALL.sln"]'
+      windows_validation_script: tests/installer/Test-SharedReleaseModes.ps1
       coverage_required: true
       coverage_os: linux
       coverage_include: '[Heimdall.Domain]*%2c[Heimdall.Application]*%2c[Heimdall.Infrastructure]*%2c[Heimdall.Dcs]*%2c[Heimdall.EliteDangerous]*%2c[Heimdall.Squadrons]*%2c[Heimdall.WarThunder]*%2c[Heimdall.Msfs2020]*%2c[Heimdall.FalconBms]*%2c[Heimdall.Rendering]*%2c[Heimdall.Packaging]*'
@@ -54,7 +57,7 @@ jobs:
       artifact_prefix: heimdall-release-quality
 
   windows:
-    needs: identity
+    needs: [identity, quality]
     if: ${{ needs.identity.outputs.release_eligible == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 30
@@ -66,18 +69,14 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
-      - name: Test exact runtime notice selection and provider hook guards
-        shell: pwsh
-        run: ./tests/installer/Test-SharedReleaseModes.ps1
-      - name: Build solution and run Windows tests
+      - name: Build only the desktop smoke harness and execute interactive tests
         shell: pwsh
         run: |
-          dotnet build HEIMDALL.sln -c Release
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet test tests/Heimdall.Tests/Heimdall.Tests.csproj -c Release --no-build
+          dotnet build tests/Heimdall.App.Smoke/Heimdall.App.Smoke.csproj -c Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet run --project tests/Heimdall.App.Smoke/Heimdall.App.Smoke.csproj -c Release --no-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 
   inventory:
     needs: identity
@@ -120,7 +119,7 @@ jobs:
   gate:
     needs: [identity, quality, windows, inventory]
     if: ${{ always() && !cancelled() && needs.identity.outputs.release_eligible == 'true' }}
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-quality-gate.yml@a246733b863f3c9e1f6ca7d442078693395eb1f6
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-quality-gate.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
     with:
       required_stages: '["identity","quality","windows","inventory"]'
       stage_results: ${{ toJSON(needs) }}
@@ -128,7 +127,7 @@ jobs:
   package:
     needs: [identity, gate]
     if: ${{ needs.identity.outputs.release_eligible == 'true' }}
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-windows.yml@a246733b863f3c9e1f6ca7d442078693395eb1f6
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-windows.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
     with:
       default_branch: main
       source_commit: ${{ needs.identity.outputs.commit }}
@@ -146,6 +145,8 @@ jobs:
       package_script: scripts/Build-SharedReleasePayload.ps1
       acceptance_script: scripts/Test-SharedReleasePayload.ps1
       acceptance_evidence_path: release-assets/TEST-EVIDENCE.json
+      acceptance_diagnostics_path: release-acceptance-diagnostics
+      acceptance_diagnostics_name: release-acceptance-diagnostics
       project_name: HEIMDALL
       installer_output_dir: release-assets
       non_installer_paths: ${{ format('["release-assets/HEIMDALL_v{0}_win-x64.zip","release-assets/DISTRIBUTION-EVIDENCE.json"]', needs.identity.outputs.version) }}
@@ -161,7 +162,7 @@ jobs:
     if: ${{ needs.identity.outputs.release_eligible == 'true' }}
     permissions:
       contents: write
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-publish-artifacts.yml@a246733b863f3c9e1f6ca7d442078693395eb1f6
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-publish-artifacts.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
     with:
       default_branch: main
       source_commit: ${{ needs.identity.outputs.commit }}

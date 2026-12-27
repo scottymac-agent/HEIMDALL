@@ -8,18 +8,20 @@ concurrency:
   cancel-in-progress: true
 jobs:
   identity:
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@a246733b863f3c9e1f6ca7d442078693395eb1f6
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
     with:
       version_policy: numeric-4
       manifest_path: release/version.json
       allow_manifest_release: false
   quality:
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@a246733b863f3c9e1f6ca7d442078693395eb1f6
+    needs: identity
+    if: ${{ needs.identity.outputs.release_eligible == 'false' }}
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
     with:
       default_branch: main
-      source_commit: ${{ github.sha }}
-      linux_runner: '["ubuntu-latest"]'
-      windows_runner: '["windows-latest"]'
+      source_commit: ${{ needs.identity.outputs.commit }}
+      linux_runner: ${{ vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]' }}
+      windows_runner: ${{ vars.WINDOWS_RUNNER || '["self-hosted","Windows","X64"]' }}
       pr_runner_policy: all-hosted
       allow_release_runners: false
       dotnet_version: 10.0.x
@@ -41,18 +43,22 @@ jobs:
   candidate:
     needs: [identity, quality]
     if: ${{ needs.identity.outputs.release_eligible == 'false' && needs.quality.result == 'success' }}
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-candidate.yml@a246733b863f3c9e1f6ca7d442078693395eb1f6
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-candidate.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
     with:
       default_branch: main
       source_commit: ${{ needs.identity.outputs.commit }}
       quality_result: ${{ needs.quality.result }}
       version_policy: numeric-4
       version_manifest: release/version.json
+      windows_runner: ${{ vars.WINDOWS_RUNNER || '["self-hosted","Windows","X64"]' }}
+      allow_trusted_candidate_runners: true
       package_profile: dotnet-inno
       dotnet_version: 10.0.x
       package_script: scripts/Build-SharedReleasePayload.ps1
       acceptance_script: scripts/Test-SharedReleasePayload.ps1
       acceptance_evidence_path: release-assets/TEST-EVIDENCE.json
+      acceptance_diagnostics_path: release-acceptance-diagnostics
+      acceptance_diagnostics_name: release-acceptance-diagnostics
       project_name: HEIMDALL
       installer_output_dir: release-assets
       non_installer_paths: ${{ format('["release-assets/HEIMDALL_v{0}_win-x64.zip","release-assets/DISTRIBUTION-EVIDENCE.json"]', needs.identity.outputs.version) }}

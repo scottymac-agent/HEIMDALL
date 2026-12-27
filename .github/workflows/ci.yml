@@ -21,9 +21,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runner-plan:
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-ci-plan.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
+    with:
+      default_branch: main
+      linux_runner: ${{ vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]' }}
+      windows_runner: ${{ vars.WINDOWS_RUNNER || '["self-hosted","Windows","X64"]' }}
+      os_matrix: both
+      pr_runner_policy: all-hosted
+      allow_release_runners: false
+
   dotnet:
+    needs: csharp-layout
     # Provider-owned Linux quality; existing test-reports still consumes the coverage alias.
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@2156362d10210cc0199fae175e895a0aa57dd7d1
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
     with:
       source_commit: ${{ github.sha }}
       default_branch: main
@@ -47,9 +58,10 @@ jobs:
       publish_legacy_coverage_artifact: true
 
   solution:
+    needs: [runner-plan, dotnet]
     timeout-minutes: 30
-    # Fork and Dependabot PRs stay on disposable GitHub-hosted machines.
-    runs-on: ${{ fromJSON((github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]')) && '["windows-latest"]' || '["self-hosted","Windows","X64"]') }}
+    # Trust decisions come from the shared plan; all PRs are hosted.
+    runs-on: ${{ fromJSON(needs.runner-plan.outputs.matrix).include[1].runner }}
     steps:
       - uses: actions/checkout@v7
       - name: Prepare self-hosted Windows tools
@@ -95,7 +107,7 @@ jobs:
         shell: powershell
         run: ./tests/installer/Test-SavedGamesSettings.ps1
       - name: Run tests on Windows
-        if: ${{ !cancelled() && steps.solution_build.outcome == 'success' }}
+        if: ${{ success() && steps.solution_build.outcome == 'success' }}
         env:
           HEIMDALL_PARITY_OUTPUT: ${{ runner.temp }}/huey-parity
           HEIMDALL_MAPPING_PREVIEW: ${{ runner.temp }}/custom-mapping-preview
@@ -112,14 +124,14 @@ jobs:
           exit $testExit
       - name: Upload custom mapping visual review
         uses: actions/upload-artifact@v7
-        if: always()
+        if: ${{ always() && !cancelled() }}
         with:
           name: custom-mapping-preview
           path: ${{ runner.temp }}/custom-mapping-preview
           if-no-files-found: warn
       - name: Upload Windows test results
         uses: actions/upload-artifact@v7
-        if: always()
+        if: ${{ always() && !cancelled() }}
         with:
           name: windows-test-results
           path: |
@@ -127,13 +139,14 @@ jobs:
             ${{ runner.temp }}/windows-test-results/**/*Sequence*.xml
           if-no-files-found: warn
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: ${{ always() && !cancelled() }}
         with:
           name: huey-release-parity
           path: ${{ runner.temp }}/huey-parity
           if-no-files-found: warn
 
   windows-ui-smoke:
+    needs: asset-authoring
     # WPF focus/rendering checks need a desktop-capable hosted runner.
     runs-on: windows-latest
     timeout-minutes: 15
@@ -151,7 +164,7 @@ jobs:
           HEIMDALL_MAPPING_PREVIEW: ${{ runner.temp }}/wpf-mapping-preview
         run: dotnet run --project tests/Heimdall.App.Smoke/Heimdall.App.Smoke.csproj --configuration Release --no-build
       - name: Upload WPF smoke diagnostics
-        if: always()
+        if: ${{ always() && !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: wpf-smoke-diagnostics
@@ -162,7 +175,8 @@ jobs:
 
   # Structural layout and documentation checks restored after the refactor cleanup (#219).
   csharp-layout:
-    runs-on: ${{ fromJSON((github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]')) && '["ubuntu-latest"]' || vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]') }}
+    needs: runner-plan
+    runs-on: ${{ fromJSON(needs.runner-plan.outputs.matrix).include[0].runner }}
     steps:
       - uses: actions/checkout@v7
       - name: Prepare self-hosted Linux tools
@@ -185,10 +199,9 @@ jobs:
         run: python3 -m unittest discover -s tests/ci -p 'test_*.py'
 
   test-reports:
-    if: ${{ !cancelled() }}
     name: Publish test results, coverage, and CRAP scores
-    needs: [dotnet, solution, windows-ui-smoke]
-    runs-on: ${{ fromJSON((github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]')) && '["ubuntu-latest"]' || vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]') }}
+    needs: [runner-plan, dotnet, solution, asset-authoring, windows-ui-smoke]
+    runs-on: ${{ fromJSON(needs.runner-plan.outputs.matrix).include[0].runner }}
     steps:
       - uses: actions/checkout@v7
       - name: Prepare self-hosted Linux tools
@@ -203,22 +216,20 @@ jobs:
           python-version: '3.12'
       - name: Download Linux coverage and test results
         id: coverage
-        continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           name: coverage
           path: TestResults/raw/linux
       - name: Download Windows test results
-        continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           name: windows-test-results
           path: TestResults/raw/windows
       - name: Install pinned ReportGenerator
-        if: ${{ !cancelled() && steps.coverage.outcome == 'success' }}
+        if: ${{ success() && steps.coverage.outcome == 'success' }}
         run: dotnet tool install dotnet-reportgenerator-globaltool --tool-path "${{ runner.temp }}/reportgenerator" --version 5.5.11
       - name: Generate HTML coverage and machine-readable summaries
-        if: ${{ !cancelled() && steps.coverage.outcome == 'success' }}
+        if: ${{ success() && steps.coverage.outcome == 'success' }}
         run: >-
           "${{ runner.temp }}/reportgenerator/reportgenerator"
           "-reports:TestResults/raw/linux/**/*.opencover.xml"
@@ -226,7 +237,6 @@ jobs:
           "-sourcedirs:${{ github.workspace }}"
           "-reporttypes:Html;Cobertura;MarkdownSummaryGithub;JsonSummary;CsvSummary"
       - name: Publish test outcomes and method risk scores
-        if: ${{ always() && !cancelled() }}
         env:
           DOTNET_RESULT: ${{ needs.dotnet.result }}
           WINDOWS_RESULT: ${{ needs.solution.result }}
@@ -248,7 +258,6 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           python scripts/publish_test_results.py --raw TestResults/raw --output TestResults/report --summary "$GITHUB_STEP_SUMMARY"
       - name: Enforce independent 80/80 coverage and method CRAP ceiling
-        if: ${{ always() && !cancelled() }}
         run: >-
           python scripts/assert_quality_gates.py
           --coverage TestResults/report/Cobertura.xml
@@ -258,7 +267,7 @@ jobs:
           --crap-ceiling 50
       - name: Upload full coverage, CRAP, and test results
         id: report
-        if: ${{ always() && !cancelled() }}
+        if: ${{ always() && !cancelled() && steps.coverage.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           name: code-coverage-report
@@ -266,7 +275,7 @@ jobs:
           retention-days: 30
           if-no-files-found: error
       - name: Link published report
-        if: ${{ always() && steps.report.outcome == 'success' }}
+        if: ${{ always() && !cancelled() && steps.report.outcome == 'success' }}
         env:
           REPORT_URL: ${{ steps.report.outputs.artifact-url }}
         run: |
@@ -274,10 +283,12 @@ jobs:
           echo "[Download HTML coverage, CRAP scores, and test results]($REPORT_URL) — open report/index.html after extraction for searchable CRAP, complexity, line coverage, and branch coverage in one table." >> "$GITHUB_STEP_SUMMARY"
 
   asset-authoring:
+    needs: [runner-plan, solution]
     strategy:
+      fail-fast: true
       matrix:
         os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os == 'ubuntu-latest' && fromJSON((github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]')) && '["ubuntu-latest"]' || vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]') || matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && fromJSON(needs.runner-plan.outputs.matrix).include[0].runner || fromJSON(needs.runner-plan.outputs.matrix).include[1].runner }}
     steps:
       - uses: actions/checkout@v7
       - name: Prepare self-hosted Linux tools
@@ -299,33 +310,60 @@ jobs:
           name: asset-authoring-coverage-${{ matrix.os }}
           path: asset-authoring-coverage.info
 
+  candidate-identity:
+    needs: test-reports
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
+    with:
+      default_branch: main
+      version_policy: numeric-4
+      manifest_path: release/version.json
+      allow_manifest_release: false
+  shared-release-candidate:
+    needs: [candidate-identity, dotnet, solution, test-reports]
+    if: ${{ needs.candidate-identity.outputs.release_eligible == 'false' && needs.dotnet.result == 'success' && needs.solution.result == 'success' && needs.test-reports.result == 'success' }}
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-candidate.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
+    with:
+      default_branch: main
+      source_commit: ${{ needs.candidate-identity.outputs.commit }}
+      quality_result: ${{ needs.dotnet.result }}
+      version_policy: numeric-4
+      version_manifest: release/version.json
+      windows_runner: ${{ vars.WINDOWS_RUNNER || '["self-hosted","Windows","X64"]' }}
+      allow_trusted_candidate_runners: true
+      package_profile: dotnet-inno
+      dotnet_version: 10.0.x
+      package_script: scripts/Build-SharedReleasePayload.ps1
+      acceptance_script: scripts/Test-SharedReleasePayload.ps1
+      acceptance_evidence_path: release-assets/TEST-EVIDENCE.json
+      acceptance_diagnostics_path: release-acceptance-diagnostics
+      acceptance_diagnostics_name: release-acceptance-diagnostics
+      project_name: HEIMDALL
+      installer_output_dir: release-assets
+      non_installer_paths: ${{ format('["release-assets/HEIMDALL_v{0}_win-x64.zip","release-assets/DISTRIBUTION-EVIDENCE.json"]', needs.candidate-identity.outputs.version) }}
+      checksum_manifest: release-assets/SHA256SUMS.txt
+      app_project: src/Heimdall.App/Heimdall.App.csproj
+      installer_script: installer/installer.iss
+      artifact_name: HEIMDALL-tested-release-candidate
+      retention_days: 7
+      timeout_minutes: 60
+      allow_release_runners: false
+
+  # Preserve the existing CI required-check name without copying the large accepted artifact.
   release-candidate:
-    runs-on: windows-latest
-    timeout-minutes: 30
+    needs: [candidate-identity, shared-release-candidate]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 10.0.x
-      - name: Read candidate version
-        id: version
-        shell: pwsh
+      - name: Require accepted immutable candidate
+        shell: bash
+        env:
+          IDENTITY_RESULT: ${{ needs.candidate-identity.result }}
+          PACKAGE_RESULT: ${{ needs.shared-release-candidate.result }}
+          ARTIFACT_ID: ${{ needs.shared-release-candidate.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ needs.shared-release-candidate.outputs.artifact_digest }}
         run: |
-          $version = (Get-Content release/version.json -Raw | ConvertFrom-Json).version
-          if ($version -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw 'Invalid candidate version.' }
-          "value=$version" >> $env:GITHUB_OUTPUT
-      - name: Test exact portable and installed release payload
-        shell: pwsh
-        run: ./scripts/Test-ApplicationRelease.ps1 -Version '${{ steps.version.outputs.value }}'
-      - name: Upload failed synthetic drawing comparisons
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-acceptance-diagnostics
-          path: release-acceptance-diagnostics/**
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v7
-        with:
-          name: HEIMDALL-tested-release-candidate
-          path: release-assets/*
-          if-no-files-found: error
+          set -euo pipefail
+          [[ "$IDENTITY_RESULT" == 'success' && "$PACKAGE_RESULT" == 'success' ]]
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ && -n "$ARTIFACT_DIGEST" ]]
+          printf '[Download accepted release candidate](%s/%s/actions/runs/%s/artifacts/%s)\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$ARTIFACT_ID" >> "$GITHUB_STEP_SUMMARY"

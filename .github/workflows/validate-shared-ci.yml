@@ -14,12 +14,12 @@ concurrency:
 
 jobs:
   quality:
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@2156362d10210cc0199fae175e895a0aa57dd7d1
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@8c9ae5a5b6f9c6a36ceb8133b7e55411bf7a227b
     with:
       default_branch: main
       source_commit: ${{ github.sha }}
-      linux_runner: '["ubuntu-latest"]'
-      windows_runner: '["windows-latest"]'
+      linux_runner: ${{ vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]' }}
+      windows_runner: ${{ vars.WINDOWS_RUNNER || '["self-hosted","Windows","X64"]' }}
       pr_runner_policy: all-hosted
       allow_release_runners: false
       dotnet_version: 10.0.x
