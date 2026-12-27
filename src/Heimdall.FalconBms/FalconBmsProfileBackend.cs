@@ -8,7 +8,7 @@ using Heimdall.Domain.MultiSim;
 namespace Heimdall.FalconBms
 {
     /// <summary>Native Falcon BMS 4.38+ profile backend preserving <c>.key</c> and <c>DeviceSorting.txt</c> files losslessly.</summary>
-    public sealed class FalconBmsProfileBackend : SimProfileBackendBase, IGenericBindingEditor, IGenericFolderImporter
+    public sealed class FalconBmsProfileBackend : SimProfileBackendBase, IGenericBindingEditor, IGenericFolderImporter, IGenericCompanionSourceLoader, ISimDeviceReferenceMatcher
     {
         private const string EvidenceKey = "falcon-bms.v1";
         private static readonly string[] Slots = ["Primary", "Shifted"];
@@ -48,6 +48,47 @@ namespace Heimdall.FalconBms
         }
 
         /// <inheritdoc/>
+        public IReadOnlyDictionary<string, string> ReadImportSources(string primaryFilePath)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(primaryFilePath);
+            var sources = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [Path.GetFileName(primaryFilePath)] = ReadSharedText(primaryFilePath)
+            };
+
+            var folder = Path.GetDirectoryName(primaryFilePath);
+            if (string.IsNullOrWhiteSpace(folder))
+                return sources;
+
+            TryAddCompanionFile(sources, folder, "DeviceSorting.txt");
+            TryAddCompanionFile(sources, folder, "Falcon BMS User.cfg");
+            var axisPath = Path.Combine(folder, "axismapping.dat");
+            if (File.Exists(axisPath))
+                sources["axismapping.dat.base64"] = Convert.ToBase64String(File.ReadAllBytes(axisPath));
+            return sources;
+        }
+
+        /// <inheritdoc/>
+        public bool Matches(PhysicalDeviceIdentity reference, DetectedDcsDevice observed)
+        {
+            ArgumentNullException.ThrowIfNull(reference);
+            ArgumentNullException.ThrowIfNull(observed);
+
+            var instanceId = reference.InstanceId?.Trim('{', '}');
+            if (!string.IsNullOrWhiteSpace(instanceId) && Guid.TryParse(instanceId, out var refGuid))
+            {
+                if (refGuid == observed.ProductGuid || refGuid == observed.PhysicalGuid)
+                    return true;
+            }
+
+            if (!string.IsNullOrWhiteSpace(reference.WindowsName) &&
+                string.Equals(reference.WindowsName, observed.Name, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            return string.IsNullOrWhiteSpace(instanceId) || instanceId.StartsWith("bms:", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <inheritdoc/>
         public override ProfileDocument Import(string contextId, IReadOnlyDictionary<string, string> sources, CancellationToken cancellationToken = default)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(contextId);
@@ -63,13 +104,16 @@ namespace Heimdall.FalconBms
                 string.Equals(Path.GetFileName(pair.Key), "DeviceSorting.txt", StringComparison.OrdinalIgnoreCase));
             var userCfgEntry = sources.FirstOrDefault(pair =>
                 string.Equals(Path.GetFileName(pair.Key), "Falcon BMS User.cfg", StringComparison.OrdinalIgnoreCase));
+            var axisEntry = sources.FirstOrDefault(pair =>
+                string.Equals(Path.GetFileName(pair.Key), "axismapping.dat.base64", StringComparison.OrdinalIgnoreCase));
 
             var evidence = new FalconBmsNativeEvidence(
                 contextId,
                 Path.GetFileName(keyEntry.Key),
                 keyEntry.Value,
                 sortingEntry.Key is null ? null : sortingEntry.Value,
-                userCfgEntry.Key is null ? null : userCfgEntry.Value);
+                userCfgEntry.Key is null ? null : userCfgEntry.Value,
+                axisEntry.Key is null ? null : axisEntry.Value);
 
             return Project(evidence);
         }
@@ -125,11 +169,22 @@ namespace Heimdall.FalconBms
             return new FalconBmsNativeEdit(this, callback, slot, null, logicalDeviceId);
         }
 
-        /// <summary>Rebinds one Falcon BMS callback to a DX button or POV hat slot and re-projects the profile losslessly.</summary>
+        /// <summary>Rebinds one Falcon BMS callback or axis to a DX button, POV hat, or axis slot and re-projects the profile losslessly.</summary>
         public ProfileDocument RebindAction(ProfileDocument profile, string callback, string slot, string canonicalKey, string? logicalDeviceId = null)
         {
             var evidence = ReadEvidence(profile);
             var devices = ParseDevices(evidence.DeviceSortingText);
+            if (callback.StartsWith("axis:", StringComparison.Ordinal))
+            {
+                var axisId = callback["axis:".Length..];
+                if (!FalconBmsAxisMapping.TryParseCanonicalAxis(canonicalKey, out var directInputAxis))
+                    throw new ArgumentException("Unsupported Falcon BMS axis key: " + canonicalKey, nameof(canonicalKey));
+                var deviceIndex = ResolveDeviceIndex(logicalDeviceId, devices);
+                var currentBytes = DecodeAxisBytes(evidence.AxisMappingBase64);
+                var updatedBytes = FalconBmsAxisMapping.WithAxisBinding(currentBytes, axisId, deviceIndex, directInputAxis);
+                return Project(evidence with { AxisMappingBase64 = Convert.ToBase64String(updatedBytes) }, profile.ProfileId, profile.Name);
+            }
+
             var config = ParseUserConfig(evidence.UserConfigText, Math.Max(devices.Count, 1));
             var doc = FalconBmsKeyParser.Parse(evidence.KeyText, config);
             var isShifted = string.Equals(slot, "Shifted", StringComparison.OrdinalIgnoreCase)
@@ -155,10 +210,18 @@ namespace Heimdall.FalconBms
             return Project(evidence with { KeyText = updated.Serialize() }, profile.ProfileId, profile.Name);
         }
 
-        /// <summary>Clears any DX button or POV hat binding for the specified callback and slot losslessly.</summary>
+        /// <summary>Clears any DX button, POV hat, or axis binding for the specified callback and slot losslessly.</summary>
         public ProfileDocument ClearAction(ProfileDocument profile, string callback, string slot, string? logicalDeviceId = null)
         {
             var evidence = ReadEvidence(profile);
+            if (callback.StartsWith("axis:", StringComparison.Ordinal))
+            {
+                var axisId = callback["axis:".Length..];
+                var currentBytes = DecodeAxisBytes(evidence.AxisMappingBase64);
+                var updatedBytes = FalconBmsAxisMapping.WithoutAxisBinding(currentBytes, axisId);
+                return Project(evidence with { AxisMappingBase64 = Convert.ToBase64String(updatedBytes) }, profile.ProfileId, profile.Name);
+            }
+
             var devices = ParseDevices(evidence.DeviceSortingText);
             var config = ParseUserConfig(evidence.UserConfigText, devices.Count);
             var doc = FalconBmsKeyParser.Parse(evidence.KeyText, config);
@@ -196,6 +259,7 @@ namespace Heimdall.FalconBms
             var parsedDevices = ParseDevices(evidence.DeviceSortingText);
             var config = ParseUserConfig(evidence.UserConfigText, Math.Max(parsedDevices.Count, 1));
             var doc = FalconBmsKeyParser.Parse(evidence.KeyText, config);
+            var axisBindings = FalconBmsAxisMapping.Parse(DecodeAxisBytes(evidence.AxisMappingBase64));
 
             var deviceMap = parsedDevices.ToDictionary(d => d.Index);
             foreach (var dx in doc.DxBindings)
@@ -206,6 +270,16 @@ namespace Heimdall.FalconBms
                         dx.DeviceIndex,
                         Guid.Empty,
                         string.Create(CultureInfo.InvariantCulture, $"Controller {dx.DeviceIndex + 1}"));
+                }
+            }
+            foreach (var axis in axisBindings)
+            {
+                if (!deviceMap.ContainsKey(axis.DeviceIndex))
+                {
+                    deviceMap[axis.DeviceIndex] = new FalconBmsDeviceEntry(
+                        axis.DeviceIndex,
+                        Guid.Empty,
+                        string.Create(CultureInfo.InvariantCulture, $"Controller {axis.DeviceIndex + 1}"));
                 }
             }
             if (deviceMap.Count == 0)
@@ -270,6 +344,23 @@ namespace Heimdall.FalconBms
                         ["bms.slot"] = "Primary",
                         ["bms.povHatIndex"] = pov.PovHatIndex,
                         ["bms.povDirection"] = pov.Direction
+                    }
+                });
+            }
+
+            foreach (var axis in axisBindings)
+            {
+                var device = logicalDevices[axis.DeviceIndex];
+                device.Axes.Add(new AxisBinding
+                {
+                    CommandId = FalconBmsCommandCatalog.AxisCommandId(axis.AxisId),
+                    SourceAxis = axis.CanonicalAxis,
+                    SimSpecific = new Dictionary<string, object>(StringComparer.Ordinal)
+                    {
+                        ["bms.axisId"] = axis.AxisId,
+                        ["bms.axisSlot"] = axis.SlotIndex,
+                        ["bms.deadzone"] = axis.Deadzone,
+                        ["bms.saturation"] = axis.Saturation
                     }
                 });
             }
@@ -346,6 +437,23 @@ namespace Heimdall.FalconBms
 
             povHatIndex = oneBasedHat - 1;
             return PovDirections.TryGetValue(rest[(underscore + 1)..], out direction);
+        }
+
+        private static void TryAddCompanionFile(Dictionary<string, string> sources, string folder, string fileName)
+        {
+            var path = Path.Combine(folder, fileName);
+            if (File.Exists(path))
+                sources[fileName] = ReadSharedText(path);
+        }
+
+        private static byte[] DecodeAxisBytes(string? base64) =>
+            string.IsNullOrWhiteSpace(base64) ? [] : Convert.FromBase64String(base64);
+
+        private static string ReadSharedText(string path)
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
         }
         #endregion END private helpers
     }

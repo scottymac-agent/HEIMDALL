@@ -1,6 +1,8 @@
+using Heimdall.Application;
 using Heimdall.Application.Games;
 using Heimdall.Domain.MultiSim;
 using Heimdall.FalconBms;
+using Heimdall.TestSupport;
 using Xunit;
 
 namespace Heimdall.Tests
@@ -57,8 +59,9 @@ namespace Heimdall.Tests
 
             var catalog = backend.GetCatalog(profile);
             Assert.Equal("falcon-bms", catalog.SimId);
-            Assert.Equal(3, catalog.Commands.Count);
+            Assert.Equal(33, catalog.Commands.Count);
             Assert.Contains(catalog.Commands, c => c.Id == "falcon-bms:AFBrakesOut" && c.DisplayName == "HOTAS: Speedbrake - OPEN");
+            Assert.Contains(catalog.Commands, c => c.Id == "falcon-bms:axis:AXIS_PITCH" && c.Type == CommandType.Axis);
 
             var export = backend.Export(profile);
             Assert.Empty(export.Diagnostics);
@@ -151,6 +154,112 @@ namespace Heimdall.Tests
                 Assert.Equal(2, discovered.Count);
                 Assert.EndsWith("BMS - Auto.key", discovered[0], StringComparison.OrdinalIgnoreCase);
                 Assert.Empty(backend.DiscoverProfileFiles(Path.Combine(tempDir, "missing")));
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+        }
+
+        /// <summary>ReadImportSources loads sibling DeviceSorting.txt and Falcon BMS User.cfg, and reference matching enables GameProfileSession linking and drawings.</summary>
+        [Fact]
+        public void Companion_source_loader_and_reference_matcher_enable_full_controller_linking_and_drawings()
+        {
+            var backend = new FalconBmsProfileBackend();
+            var tempDir = Path.Combine(Path.GetTempPath(), "heimdall-bms-bundle-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var keyPath = Path.Combine(tempDir, "BMS - Auto.key");
+                File.WriteAllText(keyPath, SampleKey);
+                File.WriteAllText(Path.Combine(tempDir, "DeviceSorting.txt"), SampleSorting);
+                File.WriteAllText(Path.Combine(tempDir, "Falcon BMS User.cfg"), SampleUserCfg);
+
+                var sources = backend.ReadImportSources(keyPath);
+                Assert.Equal(3, sources.Count);
+                Assert.True(sources.ContainsKey("BMS - Auto.key"));
+                Assert.True(sources.ContainsKey("DeviceSorting.txt"));
+                Assert.True(sources.ContainsKey("Falcon BMS User.cfg"));
+
+                var profile = backend.Import("f16", sources);
+                Assert.Equal(2, profile.Devices.Count);
+                Assert.Equal("Viper TQS", profile.Devices[0].Identity?.WindowsName);
+                Assert.Equal("Ava [R] Viper", profile.Devices[1].Identity?.WindowsName);
+
+                var tqsProductGuid = Guid.Parse("0412044F-0000-0000-0000-504944564944");
+                var tqsPhysicalGuid = Guid.NewGuid();
+                var observedTqs = new DetectedDcsDevice(tqsPhysicalGuid, "Viper TQS", true, ProductGuid: tqsProductGuid);
+                var unrelated = new DetectedDcsDevice(Guid.NewGuid(), "Other Stick", true, ProductGuid: Guid.NewGuid());
+
+                Assert.True(backend.Matches(profile.Devices[0].Identity!, observedTqs));
+                Assert.False(backend.Matches(profile.Devices[0].Identity!, unrelated));
+                Assert.True(backend.Matches(new PhysicalDeviceIdentity { InstanceId = "bms:0", WindowsName = "Controller 1" }, unrelated));
+
+                var workspace = new GameWorkspace(1, Guid.NewGuid(), "BMS - Auto", profile, new());
+                using var issuer = new OwnerLicenseTestIssuer();
+                var session = new GameProfileSession(
+                    backend, workspace, issuer.Policy, ["viper-tqs"],
+                    () => [observedTqs], referenceMatcher: backend);
+                session.ConnectController(tqsPhysicalGuid, null, "bms:0");
+                session.ChangeDrawing("bms:0", "viper-tqs");
+                Assert.Equal("viper-tqs", session.DrawingId("bms:0"));
+                Assert.Equal(tqsPhysicalGuid, session.HardwarePin("bms:0")?.Device.PhysicalGuid);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+        }
+
+        /// <summary>axismapping.dat binary parser, companion import, projection, rebind, and clear edits work end-to-end.</summary>
+        [Fact]
+        public void AxisMapping_imports_projects_rebinds_and_clears_bms_axes()
+        {
+            var backend = new FalconBmsProfileBackend();
+            var raw = FalconBmsAxisMapping.CreateEmpty(2);
+            raw = FalconBmsAxisMapping.WithAxisBinding(raw, "AXIS_THROTTLE", deviceIndex: 0, directInputAxis: 2);
+            raw = FalconBmsAxisMapping.WithAxisBinding(raw, "AXIS_PITCH", deviceIndex: 1, directInputAxis: 1);
+
+            var parsed = FalconBmsAxisMapping.Parse(raw);
+            Assert.Equal(2, parsed.Count);
+            Assert.Contains(parsed, a => a.AxisId == "AXIS_THROTTLE" && a.DeviceIndex == 0 && a.CanonicalAxis == "JOY_Z");
+            Assert.Contains(parsed, a => a.AxisId == "AXIS_PITCH" && a.DeviceIndex == 1 && a.CanonicalAxis == "JOY_Y");
+            Assert.Empty(FalconBmsAxisMapping.Parse([1, 2, 3]));
+            Assert.True(FalconBmsCommandCatalog.TryParseAxisCommandId("falcon-bms:axis:AXIS_PITCH", out var parsedAxisId));
+            Assert.Equal("AXIS_PITCH", parsedAxisId);
+            Assert.False(FalconBmsCommandCatalog.TryParseAxisCommandId("falcon-bms:AFBrakesOut", out _));
+
+            var tempDir = Path.Combine(Path.GetTempPath(), "heimdall-bms-axis-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var keyPath = Path.Combine(tempDir, "BMS - Auto.key");
+                File.WriteAllText(keyPath, SampleKey);
+                File.WriteAllText(Path.Combine(tempDir, "DeviceSorting.txt"), SampleSorting);
+                File.WriteAllBytes(Path.Combine(tempDir, "axismapping.dat"), raw);
+
+                var sources = backend.ReadImportSources(keyPath);
+                Assert.True(sources.ContainsKey("axismapping.dat.base64"));
+
+                var profile = backend.Import("f16", sources);
+                Assert.Contains(profile.Devices[0].Axes, a => a.CommandId == "falcon-bms:axis:AXIS_THROTTLE" && a.SourceAxis == "JOY_Z");
+                Assert.Contains(profile.Devices[1].Axes, a => a.CommandId == "falcon-bms:axis:AXIS_PITCH" && a.SourceAxis == "JOY_Y");
+
+                // Rebind Roll onto Ava [R] Viper JOY_X
+                var withRoll = backend.CreateRebindEdit("falcon-bms:axis:AXIS_ROLL", "Primary", ["JOY_X"], BindingMode.Press, "bms:1").Apply(profile);
+                Assert.Contains(withRoll.Devices[1].Axes, a => a.CommandId == "falcon-bms:axis:AXIS_ROLL" && a.SourceAxis == "JOY_X");
+
+                // Clear Roll axis
+                var clearedRoll = backend.CreateClearEdit("falcon-bms:axis:AXIS_ROLL", "Primary", "bms:1").Apply(withRoll);
+                Assert.DoesNotContain(clearedRoll.Devices[1].Axes, a => a.CommandId == "falcon-bms:axis:AXIS_ROLL");
+
+                // Guards
+                Assert.Throws<ArgumentException>(() => backend.CreateRebindEdit("falcon-bms:axis:AXIS_ROLL", "Primary", ["JOY_BTN1"], BindingMode.Press, "bms:1").Apply(profile));
+                Assert.Throws<ArgumentException>(() => FalconBmsAxisMapping.WithAxisBinding(raw, "AXIS_UNKNOWN", 0, 0));
+                Assert.Throws<ArgumentException>(() => FalconBmsAxisMapping.WithoutAxisBinding(raw, "AXIS_UNKNOWN"));
+                Assert.Throws<ArgumentOutOfRangeException>(() => FalconBmsAxisMapping.WithAxisBinding(raw, "AXIS_PITCH", 0, 9));
             }
             finally
             {

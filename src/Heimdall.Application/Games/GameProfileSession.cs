@@ -793,7 +793,8 @@ namespace Heimdall.Application.Games
                 (old.Device.PhysicalGuid != observed.PhysicalGuid || old.Device.ProductGuid != observed.ProductGuid))
                 throw new InvalidOperationException("Unlink this physical controller before choosing another unit, including when the saved unit is disconnected.");
             if (observations.Count(x => x.Connected && x.ProductGuid == observed.ProductGuid) > 1
-                && !reference.Identity!.SimSpecificIds.ContainsKey("ed.deviceIndex"))
+                && !reference.Identity!.SimSpecificIds.ContainsKey("ed.deviceIndex")
+                && !reference.Identity!.SimSpecificIds.ContainsKey("bms.deviceIndex"))
                 throw new InvalidOperationException("ED's reference has no DeviceIndex for these identical controllers. Bind each controller in Elite and reimport its indexed references first.");
         }
         private void RequireWorkspaceMutation()

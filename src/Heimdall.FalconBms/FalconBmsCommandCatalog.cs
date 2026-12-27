@@ -34,6 +34,21 @@ namespace Heimdall.FalconBms
                 });
             }
 
+            foreach (var (axisId, displayName) in FalconBmsAxisMapping.Definitions)
+            {
+                commands.Add(new SimCommand
+                {
+                    Id = AxisCommandId(axisId),
+                    DisplayName = displayName,
+                    Category = "Axes",
+                    Type = CommandType.Axis,
+                    Metadata = new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["bms.axisId"] = axisId
+                    }
+                });
+            }
+
             _commands = commands
                 .OrderBy(c => c.Category, StringComparer.Ordinal)
                 .ThenBy(c => c.DisplayName, StringComparer.Ordinal)
@@ -49,6 +64,19 @@ namespace Heimdall.FalconBms
 
         /// <summary>Builds a stable scoped command identifier from a Falcon BMS callback name.</summary>
         public static string CommandId(string callback) => "falcon-bms:" + callback;
+
+        /// <summary>Builds a stable scoped command identifier for a Falcon BMS axis.</summary>
+        public static string AxisCommandId(string axisId) => "falcon-bms:axis:" + axisId;
+
+        /// <summary>Extracts the native Falcon BMS axis identifier from an axis command identifier.</summary>
+        public static bool TryParseAxisCommandId(string commandId, out string axisId)
+        {
+            axisId = string.Empty;
+            if (string.IsNullOrWhiteSpace(commandId) || !commandId.StartsWith("falcon-bms:axis:", StringComparison.Ordinal))
+                return false;
+            axisId = commandId["falcon-bms:axis:".Length..].Trim();
+            return axisId.Length > 0;
+        }
 
         /// <summary>Extracts the native Falcon BMS callback name from a scoped command identifier.</summary>
         public static bool TryParseCommandId(string commandId, out string callback)

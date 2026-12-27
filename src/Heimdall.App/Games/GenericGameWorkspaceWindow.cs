@@ -471,15 +471,19 @@ namespace Heimdall.App.Games
             if (dialog.ShowDialog(this) != true) return;
             try
             {
-                var fileName = Path.GetFileName(dialog.FileName);
-                var profile = _context.Backend.Import(_module.DefaultContextId, new Dictionary<string, string> { [fileName] = ReadSharedText(dialog.FileName) });
+                var profile = _context.Backend.Import(_module.DefaultContextId, ReadImportSources(dialog.FileName));
                 var name = GameStoreProfileCatalog.UniqueImportName(_context.Services.Store, profile.Name, GameBackendId);
                 var workspace = new GameWorkspace(1, Guid.NewGuid(), name, profile, new());
                 InstallSession(workspace, null);
-                _statusText.Text = $"Imported \"{workspace.Name}\" ({profile.Devices.Sum(d => d.Buttons.Count + d.Axes.Count)} bindings). Click Save to store it.";
+                _statusText.Text = $"Imported \"{workspace.Name}\" ({profile.Devices.Count} controller(s), {profile.Devices.Sum(d => d.Buttons.Count + d.Axes.Count)} bindings). Click Save to store it.";
             }
             catch (Exception error) { _statusText.Text = "Import failed: " + error.Message; }
         }
+
+        private IReadOnlyDictionary<string, string> ReadImportSources(string filePath) =>
+            _context.Backend is IGenericCompanionSourceLoader loader
+                ? loader.ReadImportSources(filePath)
+                : new Dictionary<string, string>(StringComparer.Ordinal) { [Path.GetFileName(filePath)] = ReadSharedText(filePath) };
 
         private void ImportFolderClicked()
         {
@@ -504,7 +508,7 @@ namespace Heimdall.App.Games
                 {
                     try
                     {
-                        var profile = _context.Backend.Import(_module.DefaultContextId, new Dictionary<string, string> { [Path.GetFileName(file)] = ReadSharedText(file) });
+                        var profile = _context.Backend.Import(_module.DefaultContextId, ReadImportSources(file));
                         var name = GameStoreProfileCatalog.UniqueImportName(_context.Services.Store, profile.Name, GameBackendId);
                         var workspace = new GameWorkspace(1, Guid.NewGuid(), name, profile, new());
                         var revision = _context.Services.Store.Save(workspace, null);
@@ -606,7 +610,8 @@ namespace Heimdall.App.Games
             _context.Session = new GameProfileSession(
                 _context.Backend, workspace, EditionAccess.Policy,
                 _drawings.Select(d => d.DeviceId).ToArray(),
-                () => _physicalDevices.Length > 0 ? _physicalDevices : _context.Services.CurrentDevices);
+                () => _physicalDevices.Length > 0 ? _physicalDevices : _context.Services.CurrentDevices,
+                referenceMatcher: _context.Backend as ISimDeviceReferenceMatcher);
             _context.Revision = revision;
             ReloadProfiles(workspace.Id);
             RefreshView();
@@ -682,12 +687,19 @@ namespace Heimdall.App.Games
             var selected = _drawingPicker.SelectedItem as WorkspaceHardware;
             if (_context.Session is { } session && _devicesList.SelectedItem is GenericGameDeviceItem item)
             {
-                try
+                if (session.HardwarePin(item.Device.LogicalId) is not null)
                 {
-                    ApplyControllerDrawing(session, item.Device.LogicalId, selected?.DeviceId);
-                    RefreshWorkspaceState();
+                    try
+                    {
+                        ApplyControllerDrawing(session, item.Device.LogicalId, selected?.DeviceId);
+                        RefreshWorkspaceState();
+                    }
+                    catch (Exception error) { _statusText.Text = "Unable to update controller drawing: " + error.Message; }
                 }
-                catch (Exception error) { _statusText.Text = "Unable to update controller drawing: " + error.Message; }
+                else if (selected is not null)
+                {
+                    _statusText.Text = $"Previewing \"{selected.Label}\" — click Link to save this drawing with a physical controller.";
+                }
             }
             PopulateInputChoices(selected);
             RenderSelectedDiagram();
@@ -905,7 +917,7 @@ namespace Heimdall.App.Games
             var instanceId = device.Identity?.InstanceId?.Trim('{', '}');
             if (!string.IsNullOrWhiteSpace(instanceId) && Guid.TryParse(instanceId, out var parsed))
             {
-                var byGuid = _physicalDevices.FirstOrDefault(d => d.PhysicalGuid == parsed);
+                var byGuid = _physicalDevices.FirstOrDefault(d => d.PhysicalGuid == parsed || d.ProductGuid == parsed);
                 if (byGuid is not null) return byGuid;
             }
             var windowsName = device.Identity?.WindowsName;
@@ -922,7 +934,7 @@ namespace Heimdall.App.Games
             try
             {
                 var drawingId = (_drawingPicker.SelectedItem as WorkspaceHardware)?.DeviceId;
-                session.Associate(item.Device.LogicalId, drawingId ?? "", physical.PhysicalGuid);
+                session.ConnectController(physical.PhysicalGuid, drawingId, item.Device.LogicalId);
                 if (!string.IsNullOrWhiteSpace(drawingId))
                     ApplyControllerDrawing(session, item.Device.LogicalId, drawingId);
                 RefreshPhysicalState();
