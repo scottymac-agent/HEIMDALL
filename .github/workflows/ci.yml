@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   runner-plan:
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-ci-plan.yml@faabab74e4b190eff070debdc37f35ece81c9d90
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-ci-plan.yml@7df65fcb991f0b70945ce2f1f93a232fc8f81c4f
     with:
       default_branch: main
       linux_runner: ${{ vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]' }}
@@ -37,7 +37,7 @@ jobs:
   dotnet:
     needs: [runner-plan, csharp-layout]
     # Provider-owned Linux quality; existing test-reports still consumes the coverage alias.
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@faabab74e4b190eff070debdc37f35ece81c9d90
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@7df65fcb991f0b70945ce2f1f93a232fc8f81c4f
     with:
       planning_runner: ${{ needs.runner-plan.outputs.control_runner }}
       source_commit: ${{ github.sha }}
@@ -309,14 +309,30 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: actions/setup-python@v7
-        if: runner.os != 'Linux' || runner.environment != 'self-hosted'
+      - name: Set up hosted Linux Python
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+      - name: Verify portable Windows Python
+        if: runner.os == 'Windows'
+        id: asset-python
+        uses: ScottyMac52/shared-github-workflows/.github/actions/portable-python@647db7df901f701d205603a6adc68ea42f069a7d
+        with:
+          version: '3.12.10'
       - name: Test exporter behavior and all twelve pinned SVGs
         run: node --test --experimental-test-coverage --test-coverage-include="scripts/asset-authoring/*.mjs" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=asset-authoring-coverage.info tests/asset-authoring/*.test.mjs
-      - name: Enforce independent exporter module 80/80 coverage
-        run: python scripts/check_asset_coverage.py asset-authoring-coverage.info
+      - name: Enforce independent exporter module 80/80 coverage (Linux)
+        if: runner.os == 'Linux'
+        run: python3 scripts/check_asset_coverage.py asset-authoring-coverage.info
+      - name: Enforce independent exporter module 80/80 coverage (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          ASSET_PYTHON: ${{ steps.asset-python.outputs.python_path }}
+        run: |
+          & $env:ASSET_PYTHON scripts/check_asset_coverage.py asset-authoring-coverage.info
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
         with:
           name: asset-authoring-coverage-${{ matrix.os }}
@@ -324,7 +340,7 @@ jobs:
 
   candidate-identity:
     needs: [runner-plan, test-reports]
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@faabab74e4b190eff070debdc37f35ece81c9d90
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@7df65fcb991f0b70945ce2f1f93a232fc8f81c4f
     with:
       default_branch: main
       control_plane_runner: ${{ needs.runner-plan.outputs.control_runner }}
@@ -338,7 +354,7 @@ jobs:
   shared-release-candidate:
     needs: [runner-plan, candidate-identity, dotnet, solution, test-reports]
     if: ${{ needs.candidate-identity.outputs.release_eligible == 'false' && needs.dotnet.result == 'success' && needs.solution.result == 'success' && needs.test-reports.result == 'success' }}
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-candidate.yml@faabab74e4b190eff070debdc37f35ece81c9d90
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-candidate.yml@7df65fcb991f0b70945ce2f1f93a232fc8f81c4f
     with:
       default_branch: main
       control_plane_runner: ${{ needs.runner-plan.outputs.control_runner }}

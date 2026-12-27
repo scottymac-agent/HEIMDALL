@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   identity:
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@faabab74e4b190eff070debdc37f35ece81c9d90
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@7df65fcb991f0b70945ce2f1f93a232fc8f81c4f
     with:
       default_branch: main
       version_policy: numeric-4
@@ -32,7 +32,7 @@ jobs:
   smoke-plan:
     needs: [identity, inventory]
     if: ${{ needs.identity.outputs.release_eligible == 'true' }}
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-ci-plan.yml@faabab74e4b190eff070debdc37f35ece81c9d90
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-ci-plan.yml@7df65fcb991f0b70945ce2f1f93a232fc8f81c4f
     with:
       default_branch: main
       planning_runner: ${{ vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]' }}
@@ -47,7 +47,7 @@ jobs:
   quality:
     needs: [identity, inventory, smoke-plan]
     if: ${{ needs.identity.outputs.release_eligible == 'true' }}
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@faabab74e4b190eff070debdc37f35ece81c9d90
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@7df65fcb991f0b70945ce2f1f93a232fc8f81c4f
     with:
       default_branch: main
       planning_runner: ${{ needs.smoke-plan.outputs.control_runner }}
@@ -140,7 +140,7 @@ jobs:
   gate:
     needs: [identity, quality, windows, inventory]
     if: ${{ always() && !cancelled() && needs.identity.outputs.release_eligible == 'true' }}
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-quality-gate.yml@faabab74e4b190eff070debdc37f35ece81c9d90
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-quality-gate.yml@7df65fcb991f0b70945ce2f1f93a232fc8f81c4f
     with:
       control_runner: ${{ vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]' }}
       required_stages: '["identity","quality","windows","inventory"]'
@@ -149,7 +149,7 @@ jobs:
   package:
     needs: [identity, gate]
     if: ${{ needs.identity.outputs.release_eligible == 'true' }}
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-windows.yml@faabab74e4b190eff070debdc37f35ece81c9d90
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-windows.yml@7df65fcb991f0b70945ce2f1f93a232fc8f81c4f
     with:
       default_branch: main
       source_commit: ${{ needs.identity.outputs.commit }}
@@ -185,7 +185,7 @@ jobs:
     if: ${{ needs.identity.outputs.release_eligible == 'true' }}
     permissions:
       contents: write
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-publish-artifacts.yml@faabab74e4b190eff070debdc37f35ece81c9d90
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-publish-artifacts.yml@7df65fcb991f0b70945ce2f1f93a232fc8f81c4f
     with:
       default_branch: main
       source_commit: ${{ needs.identity.outputs.commit }}

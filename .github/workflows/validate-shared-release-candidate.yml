@@ -8,7 +8,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   runner-plan:
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-ci-plan.yml@faabab74e4b190eff070debdc37f35ece81c9d90
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-ci-plan.yml@7df65fcb991f0b70945ce2f1f93a232fc8f81c4f
     with:
       default_branch: main
       linux_runner: ${{ vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]' }}
@@ -17,7 +17,7 @@ jobs:
       allow_release_runners: false
   identity:
     needs: runner-plan
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@faabab74e4b190eff070debdc37f35ece81c9d90
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-release-identity.yml@7df65fcb991f0b70945ce2f1f93a232fc8f81c4f
     with:
       control_plane_runner: ${{ needs.runner-plan.outputs.control_runner }}
       version_policy: numeric-4
@@ -26,7 +26,7 @@ jobs:
   quality:
     needs: [runner-plan, identity]
     if: ${{ needs.identity.outputs.release_eligible == 'false' }}
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@faabab74e4b190eff070debdc37f35ece81c9d90
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-dotnet-ci.yml@7df65fcb991f0b70945ce2f1f93a232fc8f81c4f
     with:
       default_branch: main
       planning_runner: ${{ needs.runner-plan.outputs.control_runner }}
@@ -54,7 +54,7 @@ jobs:
   candidate:
     needs: [runner-plan, identity, quality]
     if: ${{ needs.identity.outputs.release_eligible == 'false' && needs.quality.result == 'success' }}
-    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-candidate.yml@faabab74e4b190eff070debdc37f35ece81c9d90
+    uses: ScottyMac52/shared-github-workflows/.github/workflows/v1-package-candidate.yml@7df65fcb991f0b70945ce2f1f93a232fc8f81c4f
     with:
       default_branch: main
       source_commit: ${{ needs.identity.outputs.commit }}
