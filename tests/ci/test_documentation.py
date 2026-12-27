@@ -109,6 +109,22 @@ class DocumentationTests(unittest.TestCase):
                 self.assertLess(bootstrap, guard)
                 self.assertLess(guard, build)
 
+    def test_release_packaging_uses_consistent_pinned_shared_provider(self):
+        root = Path(__file__).resolve().parents[2] / ".github/workflows"
+        pins = []
+        for name, package in (
+            ("ci.yml", "v1-package-candidate.yml"),
+            ("release.yml", "v1-package-windows.yml"),
+            ("validate-shared-release-candidate.yml", "v1-package-candidate.yml"),
+        ):
+            with self.subTest(workflow=name):
+                line = next(line for line in (root / name).read_text(encoding="utf-8").splitlines()
+                            if f"shared-github-workflows/.github/workflows/{package}@" in line)
+                pin = line.rsplit("@", 1)[1].strip()
+                self.assertRegex(pin, r"^[a-f0-9]{40}$")
+                pins.append(pin)
+        self.assertEqual(1, len(set(pins)))
+
     def test_publication_uses_verified_tag_and_built_in_token(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text(encoding="utf-8")
         self.assertEqual(1, workflow.splitlines().count("  publish:"))
