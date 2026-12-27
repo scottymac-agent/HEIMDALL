@@ -52,11 +52,29 @@ class DocumentationTests(unittest.TestCase):
 
     def test_release_workflow_gates_expensive_jobs_on_preflight(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        for job in ("quality", "windows", "inventory"):
-            self.assertIn(f"  {job}:\n    needs: identity\n    if: ${{{{ needs.identity.outputs.release_eligible == 'true' }}}}", workflow)
-        self.assertIn("needs: [identity, quality, windows, inventory]", workflow)
-        self.assertIn("needs: [identity, gate]", workflow)
-        for job in ("identity", "quality", "windows", "inventory", "gate", "package", "publish"):
+        prerequisites = {
+            "inventory": "identity",
+            "smoke-plan": "[identity, inventory]",
+            "quality": "[identity, inventory, smoke-plan]",
+            "windows": "[identity, quality, smoke-plan]",
+            "package": "[identity, gate]",
+            "publish": "[identity, gate, inventory, package]",
+        }
+        for job, needs in prerequisites.items():
+            with self.subTest(job=job):
+                self.assertIn(
+                    f"  {job}:\n    needs: {needs}\n    if: ${{{{ needs.identity.outputs.release_eligible == 'true' }}}}",
+                    workflow,
+                )
+        self.assertIn(
+            "  gate:\n    needs: [identity, quality, windows, inventory]\n"
+            "    if: ${{ always() && !cancelled() && needs.identity.outputs.release_eligible == 'true' }}",
+            workflow,
+        )
+        self.assertIn("required_stages: '[\"identity\",\"quality\",\"windows\",\"inventory\"]'", workflow)
+        self.assertIn("stage_results: ${{ toJSON(needs) }}", workflow)
+        self.assertIn("runs-on: ${{ fromJSON(needs.smoke-plan.outputs.smoke_runner) }}", workflow)
+        for job in ("identity", "inventory", "smoke-plan", "quality", "windows", "gate", "package", "publish"):
             self.assertEqual(1, workflow.splitlines().count(f"  {job}:"))
         self.assertIn("v1-release-identity.yml@", workflow)
         self.assertIn("version_policy: numeric-4", workflow)
