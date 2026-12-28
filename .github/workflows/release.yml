@@ -61,7 +61,6 @@ jobs:
       linux_tests: true
       windows_tests: true
       windows_build_projects: '["HEIMDALL.sln"]'
-      windows_validation_script: tests/installer/Test-SharedReleaseModes.ps1
       coverage_required: true
       coverage_os: linux
       coverage_include: '[Heimdall.Domain]*%2c[Heimdall.Application]*%2c[Heimdall.Infrastructure]*%2c[Heimdall.Dcs]*%2c[Heimdall.EliteDangerous]*%2c[Heimdall.Squadrons]*%2c[Heimdall.WarThunder]*%2c[Heimdall.Msfs2020]*%2c[Heimdall.FalconBms]*%2c[Heimdall.Rendering]*%2c[Heimdall.Packaging]*'
@@ -96,6 +95,9 @@ jobs:
           dotnet-version: 10.0.x
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+      - name: Test shared release modes and runtime pack notices
+        shell: pwsh
+        run: ./tests/installer/Test-SharedReleaseModes.ps1
       - name: Build only the desktop smoke harness and execute interactive tests
         shell: pwsh
         run: |

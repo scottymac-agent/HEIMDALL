@@ -109,6 +109,16 @@ class DocumentationTests(unittest.TestCase):
                 self.assertLess(bootstrap, guard)
                 self.assertLess(guard, build)
 
+    def test_release_windows_validation_runs_after_powershell_bootstrap(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        quality = workflow.split("\n  quality:\n", 1)[1].split("\n  windows:\n", 1)[0]
+        windows = workflow.split("\n  windows:\n", 1)[1].split("\n  inventory:\n", 1)[0]
+        self.assertNotIn("windows_validation_script:", quality)
+        bootstrap = windows.index("run: ./scripts/Initialize-WindowsRunner.ps1")
+        validation = windows.index("run: ./tests/installer/Test-SharedReleaseModes.ps1")
+        self.assertLess(bootstrap, validation)
+        self.assertIn("shell: pwsh\n        run: ./tests/installer/Test-SharedReleaseModes.ps1", windows)
+
     def test_release_packaging_uses_consistent_pinned_shared_provider(self):
         root = Path(__file__).resolve().parents[2] / ".github/workflows"
         pins = []
