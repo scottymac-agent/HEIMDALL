@@ -60,6 +60,37 @@ Split-Path -Parent $powerShell | Out-File $env:GITHUB_PATH -Encoding utf8 -Appen
 # setup-python launches Windows PowerShell children without an explicit execution policy.
 # Set only the job's inherited process policy; do not change machine/user policy.
 'PSExecutionPolicyPreference=RemoteSigned' | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
-$dotnetDirectory = Join-Path $env:RUNNER_TEMP 'dotnet'
+# Use persistent tool cache (never half-wiped by runner _temp cleanup) and verify health;
+# fall back to a fresh per-job temp directory if an existing cache is corrupted or locked.
+$dotnetDirectory = if (-not [string]::IsNullOrWhiteSpace($env:RUNNER_TOOL_CACHE)) {
+    Join-Path $env:RUNNER_TOOL_CACHE 'dotnet'
+} else {
+    Join-Path $env:RUNNER_TEMP ('dotnet-' + [guid]::NewGuid().ToString('N'))
+}
+if (Test-Path -LiteralPath $dotnetDirectory) {
+    $dotnetExe = Join-Path $dotnetDirectory 'dotnet.exe'
+    $sdkRoot = Join-Path $dotnetDirectory 'sdk'
+    $hasSdkFolders = (Test-Path -LiteralPath $sdkRoot) -and @(Get-ChildItem -LiteralPath $sdkRoot -Directory -ErrorAction SilentlyContinue).Count -gt 0
+    $isHealthy = $false
+    if ((Test-Path -LiteralPath $dotnetExe) -and $hasSdkFolders) {
+        $previousRoot = $env:DOTNET_ROOT
+        try {
+            $env:DOTNET_ROOT = $dotnetDirectory
+            $listed = & $dotnetExe --list-sdks 2>$null
+            $isHealthy = ($LASTEXITCODE -eq 0) -and (@($listed | Where-Object { $_ -match '^\d+\.\d+\.\d+' }).Count -gt 0)
+        }
+        finally {
+            $env:DOTNET_ROOT = $previousRoot
+        }
+    }
+    if (-not $isHealthy -and ($hasSdkFolders -or (Test-Path -LiteralPath $dotnetExe))) {
+        try {
+            Remove-Item -LiteralPath $dotnetDirectory -Recurse -Force -ErrorAction Stop
+        }
+        catch {
+            $dotnetDirectory = Join-Path $env:RUNNER_TEMP ('dotnet-' + [guid]::NewGuid().ToString('N'))
+        }
+    }
+}
 New-Item -ItemType Directory -Path $dotnetDirectory -Force | Out-Null
 "DOTNET_INSTALL_DIR=$dotnetDirectory" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append

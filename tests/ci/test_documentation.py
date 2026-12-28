@@ -166,5 +166,12 @@ class DocumentationTests(unittest.TestCase):
             self.assertIn("docs/start.md: missing local link target missing.md#restore", documentation.check(self.root))
 
 
+    def test_windows_runner_bootstrap_validates_cached_dotnet_sdk_dir(self):
+        script = (Path(__file__).resolve().parents[2] / "scripts/Initialize-WindowsRunner.ps1").read_text(encoding="utf-8")
+        self.assertIn("Join-Path $env:RUNNER_TOOL_CACHE 'dotnet'", script)
+        self.assertIn("--list-sdks", script)
+        self.assertIn("DOTNET_INSTALL_DIR=$dotnetDirectory", script)
+
+
 if __name__ == "__main__":
     unittest.main()
