@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using Heimdall.Application;
 using Heimdall.Application.Games;
+using Heimdall.Application.Interfaces;
 using Heimdall.Domain.MultiSim;
 using Heimdall.FalconBms;
 using Heimdall.TestSupport;
@@ -71,61 +72,41 @@ namespace Heimdall.Tests
             Assert.Contains(FalconBmsAxisMapping.Parse(exportedAxis), a => a.AxisId == "AXIS_PITCH" && a.DeviceIndex == 1);
         }
 
-        /// <summary>Removing a controller drops its DX/axis bindings, re-indexes higher devices, and remaps surviving LogicalIds cleanly.</summary>
+        /// <summary>Falcon BMS disallows controller removal so DeviceSorting.txt indices and global DX button numbers stay aligned with BMS Launcher.</summary>
         [Fact]
-        public void RemoveController_reindexes_devices_dx_bindings_axes_and_preserves_session_pins()
+        public void FalconBms_disallows_controller_removal_to_preserve_device_sorting_indices()
         {
             var backend = new FalconBmsProfileBackend();
-            var axisBytes = FalconBmsAxisMapping.CreateEmpty(2);
-            BinaryPrimitives.WriteInt32LittleEndian(axisBytes.AsSpan(0, 4), 3); // Ava [R] Viper (idx 1 -> 1+2=3)
-            axisBytes = FalconBmsAxisMapping.WithAxisBinding(axisBytes, "AXIS_THROTTLE", deviceIndex: 0, directInputAxis: 2);
-            axisBytes = FalconBmsAxisMapping.WithAxisBinding(axisBytes, "AXIS_PITCH", deviceIndex: 1, directInputAxis: 1);
+            Assert.False(typeof(ISimControllerRemoval).IsAssignableFrom(typeof(FalconBmsProfileBackend)));
 
             var profile = backend.Import("f16", new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["BMS - Auto.key"] = SampleKey,
                 ["DeviceSorting.txt"] = SampleSorting,
-                ["Falcon BMS User.cfg"] = SampleUserCfg,
-                ["axismapping.dat.base64"] = Convert.ToBase64String(axisBytes)
+                ["Falcon BMS User.cfg"] = SampleUserCfg
             });
 
-            // Remove Viper TQS (bms:0); Ava [R] Viper (bms:1) must shift down to bms:0
-            var removal = backend.RemoveController(profile, "bms:0");
-            Assert.Single(removal.Profile.Devices);
-            Assert.Equal("Ava [R] Viper", removal.Profile.Devices[0].Identity?.WindowsName);
-            Assert.Equal("bms:0", removal.Profile.Devices[0].LogicalId);
-            Assert.Equal("bms:0", removal.RemainingIds["bms:1"]);
-
-            // TQS binding dropped; Ava [R] Viper regular (btn 1 -> global 0) and shifted (btn 1 -> 128 + 0 = 128) re-indexed
-            var avaButtons = removal.Profile.Devices[0].Buttons;
-            Assert.Equal(2, avaButtons.Count);
-            Assert.Contains(avaButtons, b => b.CommandId == "falcon-bms:SimTriggerFirstDetent" && (int)b.SimSpecific["bms.globalButtonIndex"] == 0);
-            Assert.Contains(avaButtons, b => b.CommandId == "falcon-bms:AFBrakesIn" && (int)b.SimSpecific["bms.globalButtonIndex"] == 128);
-
-            // TQS Throttle axis dropped; Ava [R] Viper Pitch axis shifted to device 0, primary stick shifted to 2 (0 + 2)
-            var exportedAxis = backend.ExportBinaryFiles(removal.Profile)["axismapping.dat"];
-            Assert.Equal(2, BinaryPrimitives.ReadInt32LittleEndian(exportedAxis.AsSpan(0, 4)));
-            Assert.Equal(1, BinaryPrimitives.ReadInt32LittleEndian(exportedAxis.AsSpan(20, 4)));
-            var remainingAxes = FalconBmsAxisMapping.Parse(exportedAxis);
-            Assert.Single(remainingAxes);
-            Assert.Equal("AXIS_PITCH", remainingAxes[0].AxisId);
-            Assert.Equal(0, remainingAxes[0].DeviceIndex);
-
-            // Guards: cannot remove last controller or unknown logicalId
-            Assert.Throws<InvalidOperationException>(() => backend.RemoveController(removal.Profile, "bms:0"));
-            Assert.Throws<InvalidOperationException>(() => backend.RemoveController(profile, "bms:99"));
-            Assert.Throws<InvalidOperationException>(() => backend.RemoveController(profile, "invalid"));
-
-            // GameProfileSession end-to-end PreviewRemoveController preserves pinned drawing on surviving device
             var avaProd = Guid.Parse("0430044f-0000-0000-0000-504944564944");
             var avaPhys = new DetectedDcsDevice(Guid.NewGuid(), "Ava [R] Viper", true, ProductGuid: avaProd);
             var workspace = new GameWorkspace(1, Guid.NewGuid(), "BMS Lifecycle", profile, new());
             using var issuer = new OwnerLicenseTestIssuer();
             var session = new GameProfileSession(backend, workspace, issuer.Policy, ["ava-base-f16c"], () => [avaPhys], referenceMatcher: backend);
-            session.ConnectController(avaPhys.PhysicalGuid, "ava-base-f16c", "bms:1");
-            var change = session.PreviewRemoveController("bms:0");
-            session.ApplyControllerChange(change);
-            Assert.Equal("ava-base-f16c", session.DrawingId("bms:0"));
+            Assert.Throws<InvalidOperationException>(() => session.PreviewRemoveController("bms:0"));
+
+            // Low-level ReindexDevices helpers still handle remapping and dropping indices cleanly
+            var doc = FalconBmsKeyParser.Parse(SampleKey, new FalconBmsUserConfig(128, 256));
+            var reindexedDoc = doc.ReindexDevices(i => i == 0 ? null : i - 1, 128);
+            Assert.Equal(2, reindexedDoc.DxBindings.Count);
+            Assert.Contains(reindexedDoc.DxBindings, b => b.Callback == "SimTriggerFirstDetent" && b.GlobalButtonIndex == 0);
+            Assert.Contains(reindexedDoc.DxBindings, b => b.Callback == "AFBrakesIn" && b.GlobalButtonIndex == 128);
+
+            var axisBytes = FalconBmsAxisMapping.CreateEmpty(2);
+            BinaryPrimitives.WriteInt32LittleEndian(axisBytes.AsSpan(0, 4), 3);
+            axisBytes = FalconBmsAxisMapping.WithAxisBinding(axisBytes, "AXIS_THROTTLE", deviceIndex: 0, directInputAxis: 2);
+            axisBytes = FalconBmsAxisMapping.WithAxisBinding(axisBytes, "AXIS_PITCH", deviceIndex: 1, directInputAxis: 1);
+            var reindexedAxes = FalconBmsAxisMapping.ReindexDevices(axisBytes, i => i == 0 ? null : i - 1, 1);
+            Assert.Equal(2, BinaryPrimitives.ReadInt32LittleEndian(reindexedAxes.AsSpan(0, 4)));
+            Assert.Single(FalconBmsAxisMapping.Parse(reindexedAxes));
         }
 
         /// <summary>Edge cases: adding a controller to a single-file .key profile without DeviceSorting.txt or User.cfg initializes both cleanly.</summary>

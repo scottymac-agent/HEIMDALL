@@ -8,7 +8,7 @@ using Heimdall.Domain.MultiSim;
 namespace Heimdall.FalconBms
 {
     /// <summary>Native Falcon BMS 4.38+ profile backend preserving <c>.key</c> and <c>DeviceSorting.txt</c> files losslessly.</summary>
-    public sealed class FalconBmsProfileBackend : SimProfileBackendBase, IGenericBindingEditor, IGenericFolderImporter, IGenericCompanionSourceLoader, IGenericBinaryExportProvider, INativeControllerCreator, ISimControllerRemoval, ISimDeviceReferenceMatcher
+    public sealed class FalconBmsProfileBackend : SimProfileBackendBase, IGenericBindingEditor, IGenericFolderImporter, IGenericCompanionSourceLoader, IGenericBinaryExportProvider, INativeControllerCreator, ISimDeviceReferenceMatcher
     {
         private const string EvidenceKey = "falcon-bms.v1";
         private static readonly string[] Slots = ["Primary", "Shifted"];
@@ -101,58 +101,6 @@ namespace Heimdall.FalconBms
                 AxisMappingBase64 = updatedAxisBase64
             };
             return Project(updatedEvidence, profile.ProfileId, profile.Name);
-        }
-
-        /// <inheritdoc/>
-        public SimControllerRemoval RemoveController(ProfileDocument profile, string logicalId)
-        {
-            ArgumentNullException.ThrowIfNull(profile);
-            ArgumentException.ThrowIfNullOrWhiteSpace(logicalId);
-
-            if (!TryParseLogicalDeviceIndex(logicalId, out var removedIndex))
-                throw new InvalidOperationException("Selected controller was not found in this Falcon BMS profile.");
-
-            var evidence = ReadEvidence(profile);
-            var existingDevices = BuildEffectiveDeviceEntries(evidence);
-            if (removedIndex < 0 || removedIndex >= existingDevices.Count)
-                throw new InvalidOperationException("Selected controller was not found in this Falcon BMS profile.");
-            if (existingDevices.Count <= 1)
-                throw new InvalidOperationException("A Falcon BMS profile must retain at least one controller. Use Delete to remove the entire profile.");
-
-            var removedEntry = existingDevices[removedIndex];
-            var oldConfig = ParseUserConfig(evidence.UserConfigText, existingDevices.Count);
-            var doc = FalconBmsKeyParser.Parse(evidence.KeyText, oldConfig);
-
-            var remainingEntries = new List<FalconBmsDeviceEntry>(existingDevices.Count - 1);
-            var idRemap = new Dictionary<string, string>(StringComparer.Ordinal);
-            for (var i = 0; i < existingDevices.Count; i++)
-            {
-                if (i == removedIndex) continue;
-                var newIdx = remainingEntries.Count;
-                var old = existingDevices[i];
-                remainingEntries.Add(new FalconBmsDeviceEntry(newIdx, old.ProductGuid, old.DisplayName, old.RawLine));
-                idRemap[LogicalDeviceId(i)] = LogicalDeviceId(newIdx);
-            }
-
-            int? MapIndex(int oldIdx) => oldIdx == removedIndex ? null : oldIdx > removedIndex ? oldIdx - 1 : oldIdx;
-
-            var newShift = remainingEntries.Count * oldConfig.ButtonsPerDevice;
-            var updatedDoc = doc.ReindexDevices(MapIndex, newShift);
-            var updatedSorting = FalconBmsDeviceSortingParser.Serialize(remainingEntries) + "\r\n";
-            var updatedUserCfg = FalconBmsUserConfig.WithPinkyShiftMagnitude(evidence.UserConfigText, oldConfig.ButtonsPerDevice, newShift);
-            var updatedAxisBase64 = ReindexAxisBase64(evidence.AxisMappingBase64, MapIndex, remainingEntries.Count);
-
-            var updatedEvidence = evidence with
-            {
-                KeyText = updatedDoc.Serialize(),
-                DeviceSortingText = updatedSorting,
-                UserConfigText = updatedUserCfg,
-                AxisMappingBase64 = updatedAxisBase64,
-                PovDeviceIndex = evidence.PovDeviceIndex is { } oldPov ? MapIndex(oldPov) : null
-            };
-            var updatedProfile = Project(updatedEvidence, profile.ProfileId, profile.Name);
-            var summary = $"Remove controller: {removedEntry.DisplayName}\nRemoves {removedEntry.DisplayName} from DeviceSorting.txt and re-indexes remaining Falcon BMS DX buttons, Pinky Shift offset ({newShift}), and axis mappings.";
-            return new SimControllerRemoval(updatedProfile, idRemap, summary);
         }
 
         /// <inheritdoc/>

@@ -130,11 +130,6 @@ namespace Heimdall.Tests
             Assert.Contains(updated.Devices[1].Buttons, b => b.CommandId == "falcon-bms:AFBrakesOut" && b.SourceButton == "JOY_BTN_POV1_D");
             Assert.Contains(updated.Devices[1].Buttons, b => b.CommandId == "falcon-bms:AFBrakesIn" && b.SourceButton == "JOY_BTN_POV1_L");
 
-            // Removing device bms:0 remaps POV owner from 1 -> 0
-            var removed = backend.RemoveController(updated, "bms:0");
-            Assert.Single(removed.Profile.Devices);
-            Assert.Contains(removed.Profile.Devices[0].Buttons, b => b.CommandId == "falcon-bms:SimTrimNoseDown" && b.SourceButton == "JOY_BTN_POV1_U");
-
             // Importing with AXIS_PITCH on bms:1 automatically routes POV bindings to Devices[1]
             var rawAxes = FalconBmsAxisMapping.CreateEmpty(2);
             rawAxes = FalconBmsAxisMapping.WithAxisBinding(rawAxes, "AXIS_PITCH", deviceIndex: 1, directInputAxis: 1);
