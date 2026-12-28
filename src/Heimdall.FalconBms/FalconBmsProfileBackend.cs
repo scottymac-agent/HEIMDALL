@@ -147,7 +147,8 @@ namespace Heimdall.FalconBms
                 KeyText = updatedDoc.Serialize(),
                 DeviceSortingText = updatedSorting,
                 UserConfigText = updatedUserCfg,
-                AxisMappingBase64 = updatedAxisBase64
+                AxisMappingBase64 = updatedAxisBase64,
+                PovDeviceIndex = evidence.PovDeviceIndex is { } oldPov ? MapIndex(oldPov) : null
             };
             var updatedProfile = Project(updatedEvidence, profile.ProfileId, profile.Name);
             var summary = $"Remove controller: {removedEntry.DisplayName}\nRemoves {removedEntry.DisplayName} from DeviceSorting.txt and re-indexes remaining Falcon BMS DX buttons, Pinky Shift offset ({newShift}), and axis mappings.";
@@ -291,10 +292,13 @@ namespace Heimdall.FalconBms
             var isShifted = string.Equals(slot, "Shifted", StringComparison.OrdinalIgnoreCase)
                 || canonicalKey.EndsWith("+SHIFT", StringComparison.OrdinalIgnoreCase);
 
+            var povDeviceIndex = evidence.PovDeviceIndex;
             FalconBmsKeyDocument updated;
             if (TryParseCanonicalPov(canonicalKey, out var povHatIndex, out var direction))
             {
                 updated = doc.WithPovBinding(callback, povHatIndex, direction);
+                if (TryParseLogicalDeviceIndex(logicalDeviceId, out var boundDeviceIndex))
+                    povDeviceIndex = boundDeviceIndex;
             }
             else if (TryParseCanonicalButton(canonicalKey, out var buttonNumber))
             {
@@ -308,7 +312,7 @@ namespace Heimdall.FalconBms
                 throw new ArgumentException("Unsupported Falcon BMS input key: " + canonicalKey, nameof(canonicalKey));
             }
 
-            return Project(evidence with { KeyText = updated.Serialize() }, profile.ProfileId, profile.Name);
+            return Project(evidence with { KeyText = updated.Serialize(), PovDeviceIndex = povDeviceIndex }, profile.ProfileId, profile.Name);
         }
 
         /// <summary>Clears any DX button, POV hat, or axis binding for the specified callback and slot losslessly.</summary>
@@ -431,10 +435,10 @@ namespace Heimdall.FalconBms
             }
 
             var orderedDevices = logicalDevices.OrderBy(pair => pair.Key).Select(pair => pair.Value).ToList();
-            var primaryDevice = orderedDevices[0];
+            var povDevice = ResolvePovOwnerDevice(evidence.PovDeviceIndex, axisBindings, logicalDevices, orderedDevices);
             foreach (var pov in doc.PovBindings)
             {
-                primaryDevice.Buttons.Add(new ButtonBinding
+                povDevice.Buttons.Add(new ButtonBinding
                 {
                     CommandId = FalconBmsCommandCatalog.CommandId(pov.Callback),
                     SourceButton = pov.InputKey,
@@ -487,6 +491,24 @@ namespace Heimdall.FalconBms
                     [EvidenceKey] = JsonSerializer.SerializeToElement(evidence)
                 }
             };
+        }
+
+        private static LogicalDevice ResolvePovOwnerDevice(
+            int? explicitPovDeviceIndex,
+            IReadOnlyList<FalconBmsAxisBinding> axisBindings,
+            Dictionary<int, LogicalDevice> logicalDevices,
+            List<LogicalDevice> orderedDevices)
+        {
+            if (explicitPovDeviceIndex is { } explicitIdx && logicalDevices.TryGetValue(explicitIdx, out var explicitDevice))
+                return explicitDevice;
+
+            var stickAxis = axisBindings.FirstOrDefault(a =>
+                string.Equals(a.AxisId, "AXIS_PITCH", StringComparison.Ordinal) ||
+                string.Equals(a.AxisId, "AXIS_ROLL", StringComparison.Ordinal));
+            if (stickAxis is not null && logicalDevices.TryGetValue(stickAxis.DeviceIndex, out var stickDevice))
+                return stickDevice;
+
+            return orderedDevices[0];
         }
 
         private static string LogicalDeviceId(int index) =>

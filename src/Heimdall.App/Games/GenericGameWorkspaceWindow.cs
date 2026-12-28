@@ -1315,7 +1315,7 @@ namespace Heimdall.App.Games
                 CanTune: canTune ? control => control.IsAxis : null,
                 Tune: canTune ? control => AxisCurvesClicked(GenericAxisKeyMapper.ToCurveAxisName(control.InputKey)) : null,
                 DragFormat: GenericCommandDragFormat,
-                Inspect: control => { _searchBox.Text = control.InputKey; _drawingView.Feedback.Text = $"Filtered bindings for {control.Label} ({control.InputKey})."; },
+                Inspect: control => { _searchBox.Text = NormalizeControlKey(control.InputKey); _drawingView.Feedback.Text = $"Filtered bindings for {control.Label} ({control.InputKey})."; },
                 ClearChoices: canEdit ? control => BuildClearChoices(device, commands, control) : null);
         }
 
@@ -1331,7 +1331,7 @@ namespace Heimdall.App.Games
             });
             if (_bindingsGrid.ItemsSource is IEnumerable<GenericGameBindingRow> rows)
             {
-                var match = rows.FirstOrDefault(r => string.Equals(r.PrimaryKey, control.InputKey, StringComparison.Ordinal));
+                var match = rows.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.PrimaryKey) && ControlInputMatches(r.PrimaryKey, control.InputKey));
                 if (match is not null)
                 {
                     _bindingsGrid.SelectedItem = match;

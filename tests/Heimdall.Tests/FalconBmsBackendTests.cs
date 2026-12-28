@@ -108,6 +108,47 @@ namespace Heimdall.Tests
             Assert.DoesNotContain(clearedPov.Devices[0].Buttons, b => b.CommandId == "falcon-bms:SimTrimNoseDown");
         }
 
+        /// <summary>POV hat bindings project onto the bound non-zero flight stick device or Pitch/Roll axis owner, and survive device removal reindexing.</summary>
+        [Fact]
+        public void Pov_bindings_route_to_bound_non_zero_stick_and_pitch_roll_owner()
+        {
+            var backend = new FalconBmsProfileBackend();
+            var profile = backend.Import("f16", new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["BMS - Auto.key"] = SampleKey,
+                ["DeviceSorting.txt"] = SampleSorting,
+                ["Falcon BMS User.cfg"] = SampleUserCfg
+            });
+
+            // Rebinding trim POV directions onto device bms:1 (Ava [R] Viper) routes POV projection to Devices[1], not Devices[0]
+            var updated = backend.CreateRebindEdit("falcon-bms:SimTrimNoseDown", "Primary", ["JOY_POV1_U"], BindingMode.Press, "bms:1").Apply(profile);
+            updated = backend.CreateRebindEdit("falcon-bms:AFBrakesOut", "Primary", ["JOY_POV1_D"], BindingMode.Press, "bms:1").Apply(updated);
+            updated = backend.CreateRebindEdit("falcon-bms:AFBrakesIn", "Primary", ["JOY_POV1_L"], BindingMode.Press, "bms:1").Apply(updated);
+
+            Assert.DoesNotContain(updated.Devices[0].Buttons, b => b.SourceButton.StartsWith("JOY_BTN_POV", StringComparison.Ordinal));
+            Assert.Contains(updated.Devices[1].Buttons, b => b.CommandId == "falcon-bms:SimTrimNoseDown" && b.SourceButton == "JOY_BTN_POV1_U");
+            Assert.Contains(updated.Devices[1].Buttons, b => b.CommandId == "falcon-bms:AFBrakesOut" && b.SourceButton == "JOY_BTN_POV1_D");
+            Assert.Contains(updated.Devices[1].Buttons, b => b.CommandId == "falcon-bms:AFBrakesIn" && b.SourceButton == "JOY_BTN_POV1_L");
+
+            // Removing device bms:0 remaps POV owner from 1 -> 0
+            var removed = backend.RemoveController(updated, "bms:0");
+            Assert.Single(removed.Profile.Devices);
+            Assert.Contains(removed.Profile.Devices[0].Buttons, b => b.CommandId == "falcon-bms:SimTrimNoseDown" && b.SourceButton == "JOY_BTN_POV1_U");
+
+            // Importing with AXIS_PITCH on bms:1 automatically routes POV bindings to Devices[1]
+            var rawAxes = FalconBmsAxisMapping.CreateEmpty(2);
+            rawAxes = FalconBmsAxisMapping.WithAxisBinding(rawAxes, "AXIS_PITCH", deviceIndex: 1, directInputAxis: 1);
+            var withAxes = backend.Import("f16", new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["BMS - Auto.key"] = SampleKey,
+                ["DeviceSorting.txt"] = SampleSorting,
+                ["Falcon BMS User.cfg"] = SampleUserCfg,
+                ["axismapping.dat.base64"] = Convert.ToBase64String(rawAxes)
+            });
+            Assert.DoesNotContain(withAxes.Devices[0].Buttons, b => b.SourceButton.StartsWith("JOY_BTN_POV", StringComparison.Ordinal));
+            Assert.Contains(withAxes.Devices[1].Buttons, b => b.CommandId == "falcon-bms:SimTrimNoseDown" && b.SourceButton == "JOY_BTN_POV1_U");
+        }
+
         /// <summary>Single-file .key import synthesizes devices, folder discovery prioritizes Auto .key files, and invalid inputs fail clearly.</summary>
         [Fact]
         public void Single_key_import_folder_discovery_and_validation_guards_behave_cleanly()
