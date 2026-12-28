@@ -61,7 +61,7 @@ jobs:
       linux_tests: true
       windows_tests: true
       windows_build_projects: '["HEIMDALL.sln"]'
-      windows_validation_script: tests/installer/Test-SharedReleaseModes.ps1
+      windows_validation_script: tests/installer/run_shared_release_modes.py
       coverage_required: true
       coverage_os: linux
       coverage_include: '[Heimdall.Domain]*%2c[Heimdall.Application]*%2c[Heimdall.Infrastructure]*%2c[Heimdall.Dcs]*%2c[Heimdall.EliteDangerous]*%2c[Heimdall.Squadrons]*%2c[Heimdall.WarThunder]*%2c[Heimdall.Msfs2020]*%2c[Heimdall.FalconBms]*%2c[Heimdall.Rendering]*%2c[Heimdall.Packaging]*'

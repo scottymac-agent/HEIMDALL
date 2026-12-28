@@ -47,7 +47,7 @@ jobs:
       crap_ceiling: 50
       verify_format: true
       validation_script: scripts/check_csharp_layout.py
-      windows_validation_script: tests/installer/Test-SharedReleaseModes.ps1
+      windows_validation_script: tests/installer/run_shared_release_modes.py
       retention_days: 7
       timeout_minutes: 60
       artifact_prefix: heimdall-candidate-quality
