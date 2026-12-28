@@ -35,8 +35,8 @@ jobs:
       verify_format: true
       validation_script: scripts/check_csharp_layout.py
       windows_validation_script: tests/installer/Test-RuntimePackNotices.ps1
-      # Shared smoke stage uses the dedicated interactive VM on trusted main.
-      interactive_windows_runner: ${{ vars.INTERACTIVE_WINDOWS_RUNNER || '["self-hosted","Windows","X64","interactive"]' }}
+      # Shared smoke stage uses hosted windows-latest unless INTERACTIVE_WINDOWS_RUNNER is configured.
+      interactive_windows_runner: ${{ vars.INTERACTIVE_WINDOWS_RUNNER }}
       presentation_project: tests/Heimdall.App.Smoke/Heimdall.App.Smoke.csproj
       retention_days: 30
       timeout_minutes: 30

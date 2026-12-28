@@ -52,14 +52,29 @@ class DocumentationTests(unittest.TestCase):
 
     def test_release_workflow_gates_expensive_jobs_on_preflight(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        for job in ("quality", "windows", "inventory"):
-            block = workflow.split(f"\n  {job}:\n", 1)[1].split("\n\n", 1)[0]
-            self.assertIn("needs:", block)
-            self.assertIn("identity", block.splitlines()[0])
-            self.assertIn("if: ${{ needs.identity.outputs.release_eligible == 'true' }}", block)
-        self.assertIn("needs: [identity, quality, windows, inventory]", workflow)
-        self.assertIn("needs: [identity, gate]", workflow)
-        for job in ("identity", "quality", "windows", "inventory", "gate", "package", "publish"):
+        prerequisites = {
+            "inventory": "identity",
+            "smoke-plan": "[identity, inventory]",
+            "quality": "[identity, inventory, smoke-plan]",
+            "windows": "[identity, quality, smoke-plan]",
+            "package": "[identity, gate]",
+            "publish": "[identity, gate, inventory, package]",
+        }
+        for job, needs in prerequisites.items():
+            with self.subTest(job=job):
+                self.assertIn(
+                    f"  {job}:\n    needs: {needs}\n    if: ${{{{ needs.identity.outputs.release_eligible == 'true' }}}}",
+                    workflow,
+                )
+        self.assertIn(
+            "  gate:\n    needs: [identity, quality, windows, inventory]\n"
+            "    if: ${{ always() && !cancelled() && needs.identity.outputs.release_eligible == 'true' }}",
+            workflow,
+        )
+        self.assertIn("required_stages: '[\"identity\",\"quality\",\"windows\",\"inventory\"]'", workflow)
+        self.assertIn("stage_results: ${{ toJSON(needs) }}", workflow)
+        self.assertIn("runs-on: ${{ fromJSON(needs.smoke-plan.outputs.smoke_runner) }}", workflow)
+        for job in ("identity", "inventory", "smoke-plan", "quality", "windows", "gate", "package", "publish"):
             self.assertEqual(1, workflow.splitlines().count(f"  {job}:"))
         self.assertIn("v1-release-identity.yml@", workflow)
         self.assertIn("version_policy: numeric-4", workflow)
@@ -67,6 +82,48 @@ class DocumentationTests(unittest.TestCase):
         self.assertIn("allow_manifest_release: true", workflow)
         self.assertNotIn("      - .github/workflows/release.yml", workflow)
         self.assertIn("      - release/RELEASE-NOTES.md", workflow)
+
+    def test_windows_asset_authoring_does_not_use_implicit_powershell(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        asset = workflow.split("\n  asset-authoring:\n", 1)[1].split("\n  candidate-identity:\n", 1)[0]
+        for name in (
+            "Test exporter behavior and all twelve pinned SVGs (Windows)",
+            "Enforce independent exporter module 80/80 coverage (Windows)",
+        ):
+            with self.subTest(step=name):
+                self.assertIn(f"      - name: {name}\n        if: runner.os == 'Windows'\n        shell: cmd", asset)
+        self.assertIn("steps.asset-python.outputs.python_path", asset)
+
+    def test_interactive_smoke_prepares_windows_tools_before_desktop_guard(self):
+        root = Path(__file__).resolve().parents[2] / ".github/workflows"
+        for workflow_name, job, following_job in (
+            ("ci.yml", "windows-ui-smoke", "csharp-layout"),
+            ("release.yml", "windows", "inventory"),
+        ):
+            with self.subTest(workflow=workflow_name):
+                workflow = (root / workflow_name).read_text(encoding="utf-8")
+                smoke = workflow.split(f"\n  {job}:\n", 1)[1].split(f"\n  {following_job}:\n", 1)[0]
+                bootstrap = smoke.index("run: ./scripts/Initialize-WindowsRunner.ps1")
+                guard = smoke.index("Verify interactive Windows desktop before smoke")
+                build = smoke.index("actions/setup-dotnet@")
+                self.assertLess(bootstrap, guard)
+                self.assertLess(guard, build)
+
+    def test_release_packaging_uses_consistent_pinned_shared_provider(self):
+        root = Path(__file__).resolve().parents[2] / ".github/workflows"
+        pins = []
+        for name, package in (
+            ("ci.yml", "v1-package-candidate.yml"),
+            ("release.yml", "v1-package-windows.yml"),
+            ("validate-shared-release-candidate.yml", "v1-package-candidate.yml"),
+        ):
+            with self.subTest(workflow=name):
+                line = next(line for line in (root / name).read_text(encoding="utf-8").splitlines()
+                            if f"shared-github-workflows/.github/workflows/{package}@" in line)
+                pin = line.rsplit("@", 1)[1].strip()
+                self.assertRegex(pin, r"^[a-f0-9]{40}$")
+                pins.append(pin)
+        self.assertEqual(1, len(set(pins)))
 
     def test_publication_uses_verified_tag_and_built_in_token(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text(encoding="utf-8")
